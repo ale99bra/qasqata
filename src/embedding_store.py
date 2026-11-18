@@ -1,0 +1,275 @@
+"""FAISS-based embedding store for vector storage and retrieval.
+
+This module provides an EmbeddingStore class that uses FAISS with CPU backend
+for efficient similarity search operations in a RAG system.
+"""
+
+import faiss
+import numpy as np
+from typing import List, Optional, Dict, Any
+from dataclasses import dataclass, field
+
+
+@dataclass
+class SearchResult:
+    """Represents a single search result."""
+    content: str
+    distance: float
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+class EmbeddingStore:
+    """FAISS-based embedding store for vector storage and retrieval.
+    
+    This class manages persistent or in-memory FAISS index operations for
+    similarity search and document retrieval in a RAG pipeline.
+    
+    Attributes:
+        dimension: Number of dimensions per embedding vector
+        device: Device to use ('cpu' or 'cuda') - defaults to 'cpu'
+        
+    Features:
+        - add_documents(): Add documents with embeddings to the index
+        - search(query): Search for similar documents given a query text
+        - clear(): Clear all stored data from the index
+        - get_store_size(): Get current number of stored vectors
+    """
+    
+    def __init__(self, 
+                 dimension: int = 384,
+                 device: str = "cpu",
+                 use_gpu: bool = False):
+        """Initialize embedding store.
+        
+        Args:
+            dimension: Dimensionality of embeddings (e.g., 384 for all-MiniLM-L6-v2)
+            device: Device to use ('cpu' or 'cuda')
+            use_gpu: Whether to use GPU if available (only works with 'cuda' device)
+            
+        Raises:
+            ValueError: If dimension is not positive
+        """
+        if dimension <= 0:
+            raise ValueError("Dimension must be a positive integer")
+        
+        self.dimension = dimension
+        self.device = "cuda" if use_gpu and device == "cuda" else "cpu"
+        self._store_size = 0
+        self._texts: List[str] = []
+        self._metadata: List[Dict[str, Any]] = []
+        self._embedding_model = None
+        
+        # Initialize FAISS index with flat index for CPU (good for smaller datasets)
+        # or IVFFlat for larger datasets. For this demo, we use flat index.
+        self._index = faiss.IndexFlatL2(self.dimension) if not use_gpu else \
+            faiss.IndexHNSWFlat(self.dimension, 16)  # HNSW for better speed/accuracy
+        
+    @property
+    def store_size(self) -> int:
+        """Get current number of stored vectors."""
+        return self._store_size
+    
+    def _build_index_if_needed(self):
+        """Build FAISS index if not already built."""
+        if self._index.is_trained:
+            pass  # Index is ready
+        else:
+            raise RuntimeError(
+                "FAISS index needs to be trained before adding vectors.\n\n"
+                "This should happen automatically during first add_documents() call."
+            )
+    
+    def _create_batch_embedding(self, texts: List[str]) -> np.ndarray:
+        """Create embeddings for a batch of texts using cached model.
+        
+        Args:
+            texts: List of text strings to embed
+            
+        Returns:
+            NumPy array of shape (len(texts), dimension) with float32 values
+        """
+        if self._embedding_model is None:
+            from src.config import get_embedding_model
+
+            self._embedding_model = get_embedding_model()
+        
+        embeddings = self._embedding_model.encode(
+            texts, 
+            convert_to_numpy=True,
+            normalize_embeddings=True,  # Cosine similarity works better with normalized vectors
+            show_progress_bar=False
+        )
+        
+        return embeddings.astype(np.float32)
+    
+    def add_documents(
+        self, 
+        documents: List[Dict[str, Any]],
+        chunk_size: int = 500,
+        chunk_overlap: int = 50,
+        batch_size: int = 16
+    ) -> int:
+        """Add documents to the embedding store with chunking.
+        
+        This method parses text content from each document dictionary, chunks it
+        using the configured parameters, computes embeddings for each chunk,
+        and adds them to the FAISS index.
+        
+        Args:
+            documents: List of dictionaries containing 'content' key (and optional metadata)
+            chunk_size: Maximum characters per chunk (default: 500 from chunking.py)
+            chunk_overlap: Overlap between consecutive chunks (default: 50 from chunking.py)
+            batch_size: Number of embeddings to encode in parallel for batching
+            
+        Returns:
+            int: Total number of chunks added across all documents
+            
+        Note:
+            - Empty content is skipped
+            - Metadata is stored alongside each embedding vector
+        """
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be greater than zero")
+        if chunk_overlap < 0 or chunk_overlap >= chunk_size:
+            raise ValueError("chunk_overlap must be non-negative and less than chunk_size")
+        if not documents:
+            return 0
+        
+        all_chunks = []
+        
+        # Process each document and chunk
+        for doc in documents:
+            content = doc.get('content', '')
+            
+            if content:
+                from src.chunking import split_text
+                
+                chunks = split_text(content, chunk_size=chunk_size, overlap=chunk_overlap)
+                
+                for chunk in chunks:
+                    if chunk.text.strip():
+                        metadata = dict(doc.get("metadata", {}))
+                        metadata.update(chunk.metadata)
+                        all_chunks.append((chunk.text, metadata))
+        
+        if not all_chunks:
+            return 0
+        
+        texts = [entry[0] for entry in all_chunks]
+        embeddings = self._create_batch_embedding(texts)
+        
+        # Add to FAISS index
+        self._index.add(embeddings)
+        self._texts.extend(texts)
+        self._metadata.extend(metadata for _, metadata in all_chunks)
+        
+        # Update store size
+        self._store_size = self._index.ntotal
+        
+        return len(all_chunks)
+    
+    def search(
+        self, 
+        query: str, 
+        k: int = 5,
+        min_similarity: Optional[float] = None,
+        threshold_distance: Optional[float] = None
+    ) -> List[SearchResult]:
+        """Search for similar documents using vector similarity.
+        
+        Args:
+            query: Query text to embed and search against
+            k: Number of top results to return (default: 5)
+            min_similarity: Minimum cosine similarity threshold (0-1), alternative filter
+            threshold_distance: Maximum L2 distance threshold for filtering results
+            
+        Returns:
+            List[SearchResult]: Top-k most similar documents with metadata
+            
+        Note:
+            - Uses normalized embeddings, so squared L2 distance is 2 * (1 - cosine similarity)
+            - Results sorted by distance (ascending) = similarity (descending)
+            - Empty result if store has no vectors
+        """
+        if k <= 0:
+            raise ValueError("k must be greater than zero")
+        if self._store_size == 0:
+            return []
+        
+        # Embed query
+        if self._embedding_model is None:
+            from src.config import get_embedding_model
+
+            self._embedding_model = get_embedding_model()
+
+        query_embedding = self._embedding_model.encode(
+            [query], convert_to_numpy=True, normalize_embeddings=True
+        )[0]
+        query_embedding = query_embedding.astype(np.float32).reshape(1, -1)
+        
+        # Search in FAISS index
+        distances, indices = self._index.search(
+            query_embedding, min(k, self._store_size)
+        )
+        
+        # Filter by thresholds if provided
+        filtered_results = []
+        
+        for dist, idx in zip(distances[0], indices[0]):
+            if idx < 0:
+                continue
+            similarity = max(0.0, min(1.0, 1.0 - float(dist) / 2.0))
+            if min_similarity is not None and similarity < min_similarity:
+                continue
+            if threshold_distance is not None and dist > threshold_distance:
+                continue
+            
+            result = SearchResult(
+                content=self._store_text(int(idx)),
+                distance=float(dist),
+                metadata=self._reconstruct_metadata(int(idx))
+            )
+            filtered_results.append(result)
+        
+        return filtered_results[:k]
+    
+    def _reconstruct_metadata(self, idx: int) -> Dict[str, Any]:
+        """Return metadata associated with a stored vector."""
+        return self._metadata[idx]
+    
+    def _store_text(self, idx: int) -> str:
+        """Return text associated with a stored vector."""
+        return self._texts[idx]
+    
+    def clear(self) -> bool:
+        """Clear all data from the embedding store.
+        
+        Returns:
+            bool: True if successfully cleared
+            
+        Note:
+            - Resets index to empty state
+            - Does not deallocate underlying memory (optimization for performance)
+        """
+        self._index = faiss.IndexFlatL2(self.dimension)
+        self._store_size = 0
+        self._texts.clear()
+        self._metadata.clear()
+        return True
+    
+    def get_store_stats(self) -> Dict[str, Any]:
+        """Get statistics about the embedding store.
+        
+        Returns:
+            Dict with:
+                - store_size: Current number of stored vectors
+                - dimension: Embedding dimensionality
+                - index_type: Type of FAISS index in use
+        """
+        return {
+            "store_size": self._store_size,
+            "dimension": self.dimension,
+            "index_type": type(self._index).__name__,
+            "device": self.device
+        }
+

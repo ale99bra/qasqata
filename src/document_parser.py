@@ -1,0 +1,227 @@
+"""Document parsing utilities for various file formats.
+
+This module provides a unified Document class and parser dispatcher to handle
+different document formats (PDF, TXT, DOCX, MD) with consistent interfaces.
+"""
+
+import io
+from abc import ABC, abstractmethod
+from typing import Optional, List, Dict, Union, BinaryIO
+
+
+# Type alias for supported document types
+SupportedType = str
+
+
+class Document:
+    """Represents a parsed document with text content and metadata."""
+    
+    def __init__(self, content: str, metadata: Dict[str, any], 
+                 chunks: List[str] = None):
+        self.content = content.rstrip()  # Remove trailing whitespace
+        self.metadata = metadata.copy() if metadata else {}
+        self._chunks: Optional[List[str]] = chunks
+        
+    @property
+    def chunks(self) -> Optional[List[str]]:
+        """Get chunks if available, otherwise return [content]."""
+        return self._chunks if self._chunks is not None else [self.content]
+    
+    @property
+    def chunk_count(self) -> int:
+        """Return number of chunks."""
+        return len(self.chunks) if hasattr(self, 'chunks') and self.chunks else 1
+    
+    @classmethod
+    def from_content(cls, content: str, metadata: Dict[str, any], 
+                     chunks: List[str] = None):
+        """Create Document instance directly from parsed content."""
+        return cls(content=content, metadata=metadata, chunks=chunks)
+
+
+class BaseParser(ABC):
+    """Abstract base class for document parsers."""
+    
+    def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
+        self.model_name = model_name
+    
+    @abstractmethod
+    def parse(self, file_path: str, stream: BinaryIO) -> Document:
+        """Parse a document file and return a Document object."""
+        pass
+
+
+class PlainTextParser(BaseParser):
+    """Parser for plain text files (.txt)."""
+    
+    def parse(self, file_path: str, stream: BinaryIO) -> Document:
+        text = stream.read().decode('utf-8', errors='ignore')
+        metadata = {
+            'filename': os.path.basename(file_path),
+            'original_filename': file_path.split('/')[-1].split('\\')[-1],
+            'content_type': 'text/plain',
+            'parser': 'plaintext'
+        }
+        
+        return Document(
+            content=text,
+            metadata=metadata
+        )
+
+
+class MarkdownParser(BaseParser):
+    """Parser for Markdown files (.md)."""
+    
+    def parse(self, file_path: str, stream: BinaryIO) -> Document:
+        text = stream.read().decode('utf-8', errors='ignore')
+        metadata = {
+            'filename': os.path.basename(file_path),
+            'original_filename': file_path.split('/')[-1].split('\\')[-1],
+            'content_type': 'text/markdown',
+            'parser': 'markdown'
+        }
+        
+        return Document(
+            content=text,
+            metadata=metadata
+        )
+
+
+class PDFParser(BaseParser):
+    """Parser for PDF files (.pdf) using pdfplumber."""
+    
+    def parse(self, file_path: str, stream: BinaryIO) -> Document:
+        try:
+            import pdfplumber
+        except ImportError as exc:
+            raise ImportError("pdfplumber not installed. Run: pip install pdfplumber") from exc
+
+        with pdfplumber.open(stream) as pdf_document:
+            text_pages = [page.extract_text() or "" for page in pdf_document.pages]
+            page_count = len(pdf_document.pages)
+        
+        content = "\n\n---\n\n".join(text_pages)
+        metadata = {
+            'filename': os.path.basename(file_path),
+            'original_filename': file_path.split('/')[-1].split('\\')[-1],
+            'content_type': 'application/pdf',
+            'parser': 'pymupdf',
+            'num_pages': page_count,
+            'page_texts': text_pages
+        }
+        
+        return Document(
+            content=content,
+            metadata=metadata
+        )
+
+
+class DocxParser(BaseParser):
+    """Parser for Microsoft Word documents (.docx) using python-docx."""
+    
+    def parse(self, file_path: str, stream: BinaryIO) -> Document:
+        try:
+            import docx
+        except ImportError:
+            raise ImportError("python-docx not installed. Run: pip install python-docx")
+        
+        # Load DOCX from stream
+        doc_bytes = stream.read()
+        doc = docx.Document(io.BytesIO(doc_bytes))
+        
+        text_paragraphs = []
+        for para in doc.paragraphs:
+            text = para.text.strip()
+            if text:
+                text_paragraphs.append(text)
+        
+        content = "\n\n".join(text_paragraphs)
+        metadata = {
+            'filename': os.path.basename(file_path),
+            'original_filename': file_path.split('/')[-1].split('\\')[-1],
+            'content_type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'parser': 'python-docx'
+        }
+        
+        return Document(
+            content=content,
+            metadata=metadata
+        )
+
+
+class RtfParser(BaseParser):
+    """Parser for Rich Text Format files (.rtf)."""
+
+    def parse(self, file_path: str, stream: BinaryIO) -> Document:
+        try:
+            from striprtf.striprtf import rtf_to_text
+        except ImportError as exc:
+            raise ImportError("striprtf not installed. Run: pip install striprtf") from exc
+
+        text = rtf_to_text(stream.read().decode("utf-8", errors="ignore"))
+        metadata = {
+            "filename": os.path.basename(file_path),
+            "original_filename": file_path.split("/")[-1].split("\\")[-1],
+            "content_type": "application/rtf",
+            "parser": "striprtf",
+        }
+        return Document(content=text, metadata=metadata)
+
+
+def _parse_document(file_path: str) -> Document:
+    """Parse a document based on its file extension."""
+    parser_map = {
+        '.txt': PlainTextParser,
+        '.md': MarkdownParser,
+        '.pdf': PDFParser,
+        '.docx': DocxParser,
+        '.rtf': RtfParser,
+    }
+    
+    ext = os.path.splitext(file_path)[1].lower()
+    
+    if ext not in parser_map:
+        raise ValueError(
+            f"Unsupported file type: {ext}. "
+            f"Supported types: {', '.join(parser_map.keys())}"
+        )
+    
+    parser_class = parser_map[ext]
+    with open(file_path, "rb") as stream:
+        return parser_class(file_path).parse(file_path, stream)
+
+
+# Import os at function level to avoid circular imports or runtime errors
+import os
+
+
+def parse_document(file_path: str) -> Document:
+    """Parse a document file and return a Document object."""
+    try:
+        # Read file and parse
+        parser_result = _parse_document(file_path)
+        
+        return parser_result
+        
+    except FileNotFoundError:
+        raise FileNotFoundError(f"File not found: {file_path}")
+    except PermissionError:
+        raise PermissionError(f"Permission denied reading: {file_path}")
+    except Exception as e:
+        raise RuntimeError(
+            f"Failed to parse document '{file_path}': {str(e)}\n\n"
+            "Supported formats:\n"
+            "  - .txt (plain text)\n"
+            "  - .md (markdown)\n"
+            "  - .pdf (PDF documents, requires PyMuPDF)\n"
+            "  - .docx (Word documents, requires python-docx)"
+        ) from e
+
+
+def get_parser(file_path: str) -> BaseParser:
+    """Get a parser instance for the given file type."""
+    return _parse_document.__code__  # Return class, not instance
+
+
+# Export public API
+__all__ = ['Document', 'SupportedType', 'parse_document']
