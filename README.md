@@ -31,6 +31,8 @@ fallback. Embeddings use the configured Sentence Transformers model locally.
    uvicorn api.main:app --reload
    ```
 
+   Alternatively, run `python api\main.py` to start it without reload.
+
 The first indexing/query operation downloads the embedding model if it is not
 already cached locally.
 
@@ -63,6 +65,70 @@ Queries return an answer, source paths with PDF page numbers when available,
 similarity scores, and the selected model. A directory with no supported
 documents is still queried using the configured LLM's general knowledge and
 returns an empty source list.
+
+## Populate general knowledge
+
+`populate_general_knowledge.py` collects public, attributed reference material
+into topic folders under `documents/general_knowledge/`. It tries the enabled
+sources in order and continues when one is unavailable. The built-in sources
+are the Wikipedia API, GitHub repository README API, the Python tutorial,
+custom HTML/PDF URLs, and RSS/Atom feeds. Requests use a descriptive user agent,
+are paced per host, and check `robots.txt` for scraped pages and feeds. Standard
+library networking is used; PDF extraction uses the project's `pdfplumber`
+dependency.
+
+```powershell
+python populate_general_knowledge.py --topic "Python basics" --num-articles 2
+python populate_general_knowledge.py --topics python,ml,docker --dry-run
+python populate_general_knowledge.py --topic "Vector databases" --url https://example.org/guide
+python populate_general_knowledge.py --topic python --config sources.json --append --verbose
+```
+
+The optional JSON config accepts custom page URLs, direct PDF URLs, and RSS or
+Atom feeds:
+
+```json
+{
+  "urls": ["https://docs.example.org/guide"],
+  "pdf_urls": ["https://example.org/whitepaper.pdf"],
+  "rss_feeds": ["https://example.org/feed.xml"]
+}
+```
+
+`--url-file` accepts one HTML URL per line; blank lines and `#` comments are
+ignored. Set `--sources` to an ordered comma-separated list such as
+`wikipedia,github,web,pdf,rss`. Topic folders with Markdown files are skipped
+unless `--append` is specified. `--dry-run` fetches and previews content without
+writing files. Output files include YAML frontmatter with attribution and
+collection date, use timestamped names, and are written atomically. Content is
+truncated at 50,000 characters. Verify source terms and reuse rights before
+including collected material in a portfolio or distributing it.
+
+Example collected document:
+
+```markdown
+---
+source: "Wikipedia API"
+topic: "python_basics"
+date_collected: 2026-11-23
+source_url: "https://en.wikipedia.org/wiki/Python_(programming_language)"
+word_count: 1250
+collection_method: api_fetch
+---
+
+# Python (programming language)
+
+Collected source content...
+```
+
+For recurring collection, create a Windows Task Scheduler task with
+`.venv\Scripts\python.exe` as the program, the script and topic arguments as
+parameters, and the project root as the working directory.
+
+Limitations: collection is sequential and paced, public API quotas still apply,
+RSS imports feed summaries rather than full linked articles, and image-only
+PDFs need OCR before their text can be indexed. Add a custom URL or a dedicated
+collector to support another documentation source.
 
 ## Provider selection
 

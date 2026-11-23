@@ -6,6 +6,7 @@ the complete RAG workflow.
 """
 
 from typing import List, Optional, Dict, Any
+import inspect
 
 
 class RagPipeline:
@@ -88,7 +89,7 @@ class RagPipeline:
             >>> print(f"Added {n_chunks} chunks")
         """
         if replace_existing:
-            self._embedding_store.clear()
+            self.embedding_store.clear()
         
         return self.embedding_store.add_documents(documents, 
                                                    chunk_size=self.chunk_size,
@@ -190,15 +191,26 @@ class RagPipeline:
             )
             response_text = completion.choices[0].message.content or ""
         else:
-            completion = llm["client"].chat(
-                model=llm["model"],
-                messages=[
+            chat_options = {
+                "model": llm["model"],
+                "messages": [
                     {"role": "system", "content": "You are a helpful, accurate assistant."},
                     {"role": "user", "content": user_prompt},
                 ],
-                options={"num_predict": max_tokens},
+                "options": {"num_predict": max_tokens},
+            }
+            if "think" in inspect.signature(llm["client"].chat).parameters:
+                chat_options["think"] = False
+            completion = llm["client"].chat(
+                **chat_options
             )
             response_text = completion.message.content or ""
+
+        if not response_text.strip():
+            raise RuntimeError(
+                f"The {llm['provider']} model returned an empty answer. "
+                "Check the selected model and generation settings."
+            )
 
         return {
             "response": response_text,

@@ -35,12 +35,33 @@ def test_embedding_store_retrieves_chunk_and_document_metadata(monkeypatch):
     assert results[0].distance == pytest.approx(0.0)
 
 
+def test_add_documents_can_clear_lazily_created_store(monkeypatch):
+    class FakeStore:
+        def __init__(self, **_kwargs):
+            self.cleared = False
+
+        def clear(self):
+            self.cleared = True
+
+        def add_documents(self, documents, **_kwargs):
+            assert self.cleared
+            return len(documents)
+
+    monkeypatch.setattr("src.embedding_store.EmbeddingStore", FakeStore)
+
+    pipeline = RagPipeline()
+
+    assert pipeline.add_documents([], replace_existing=True) == 0
+    assert pipeline.embedding_store.cleared
+
+
 def test_generation_uses_local_backend_and_supplies_page_citation(monkeypatch):
     captured = {}
 
     class FakeClient:
-        def chat(self, **kwargs):
+        def chat(self, *, think=None, **kwargs):
             captured.update(kwargs)
+            captured["think"] = think
             return SimpleNamespace(
                 message=SimpleNamespace(content="Headquarters are in Paris (company.pdf:page 2).")
             )
@@ -65,6 +86,7 @@ def test_generation_uses_local_backend_and_supplies_page_citation(monkeypatch):
 
     assert result["model_used"] == "ollama/llama3.1"
     assert "(company.pdf:page 2)" in captured["messages"][1]["content"]
+    assert captured["think"] is False
 
 
 def test_generation_without_documents_answers_from_general_knowledge(monkeypatch):

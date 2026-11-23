@@ -1,3 +1,7 @@
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -7,6 +11,17 @@ from api.main import app
 
 
 client = TestClient(app)
+
+
+def test_main_imports_when_run_from_api_directory():
+    api_directory = Path(__file__).resolve().parents[1] / "api"
+    subprocess.run(
+        [sys.executable, "-c", "import main"],
+        cwd=api_directory,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
 def test_query_returns_cited_sources(monkeypatch, tmp_path):
@@ -56,6 +71,7 @@ def test_health_reports_ollama_failure_without_provider_fallback(monkeypatch):
         raise ConnectionError("Ollama is unavailable")
 
     monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("OLLAMA_DEFAULT_MODEL", "llama3.1")
     monkeypatch.setattr(routes, "get_llm", fail_local_backend)
 
     with pytest.raises(HTTPException) as error:
