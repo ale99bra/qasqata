@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>RAG Knowledge Desk</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: #172033;
+      background: #f5f7fb;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      padding: 1.25rem max(1.25rem, calc((100vw - 1060px) / 2));
+      background: #fff;
+      border-bottom: 1px solid #e3e8f0;
+    }
+    header h1 { margin: 0; font-size: 1.2rem; letter-spacing: -.02em; }
+    header p { margin: .25rem 0 0; color: #637087; font-size: .9rem; }
+    main { width: min(1060px, calc(100% - 2rem)); margin: 2rem auto 4rem; }
+    .status { color: #637087; font-size: .85rem; text-align: right; }
+    .status strong { display: block; color: #172033; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(280px, .8fr); gap: 1rem; }
+    .card {
+      min-width: 0;
+      padding: 1.35rem;
+      background: #fff;
+      border: 1px solid #e3e8f0;
+      border-radius: 14px;
+      box-shadow: 0 5px 20px rgb(23 32 51 / 4%);
+    }
+    .card + .card, .stack > .card + .card { margin-top: 1rem; }
+    h2 { margin: 0 0 .4rem; font-size: 1.1rem; }
+    .intro { margin: 0 0 1.25rem; color: #637087; font-size: .92rem; line-height: 1.5; }
+    label { display: block; margin: .95rem 0 .4rem; font-size: .88rem; font-weight: 650; }
+    input, textarea, select {
+      width: 100%;
+      padding: .72rem .8rem;
+      border: 1px solid #cbd4e1;
+      border-radius: 8px;
+      color: inherit;
+      background: #fff;
+      font: inherit;
+    }
+    textarea { min-height: 112px; resize: vertical; }
+    input:focus, textarea:focus, select:focus { outline: 3px solid #cbdcff; border-color: #3569cb; }
+    button {
+      margin-top: 1rem;
+      padding: .72rem 1rem;
+      border: 0;
+      border-radius: 8px;
+      color: #fff;
+      background: #2458b8;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button:hover { background: #194893; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .result { margin-top: 1.25rem; padding-top: 1.1rem; border-top: 1px solid #e8ecf2; }
+    .result h3 { margin: 0 0 .6rem; font-size: .95rem; }
+    .answer { line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .meta { margin: .85rem 0; color: #637087; font-size: .84rem; }
+    .sources { display: grid; gap: .55rem; padding: 0; list-style: none; }
+    .sources li { padding: .7rem; background: #f5f7fb; border-radius: 8px; overflow-wrap: anywhere; }
+    .sources strong, .sources span { display: block; }
+    .sources span { margin-top: .25rem; color: #637087; font-size: .82rem; }
+    .sources a { color: #2458b8; overflow-wrap: anywhere; }
+    .message { margin: .85rem 0 0; font-size: .9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .error { color: #ad2929; }
+    .success { color: #167447; }
+    code { padding: .12rem .3rem; background: #eef2f8; border-radius: 4px; overflow-wrap: anywhere; }
+    pre { padding: .8rem; overflow-x: auto; background: #f5f7fb; border-radius: 8px; font-size: .82rem; }
+    .hint { margin: .45rem 0 0; color: #637087; font-size: .82rem; line-height: 1.5; }
+    fieldset { margin: .95rem 0 0; padding: .8rem; border: 1px solid #cbd4e1; border-radius: 8px; }
+    legend { padding: 0 .25rem; font-size: .88rem; font-weight: 650; }
+    .check-option { display: flex; align-items: flex-start; gap: .55rem; margin: .45rem 0; font-weight: 450; }
+    .check-option input { width: auto; margin: .2rem 0 0; }
+    .collection-results { display: grid; gap: .55rem; padding: 0; list-style: none; }
+    .collection-results li { padding: .7rem; background: #f5f7fb; border-radius: 8px; overflow-wrap: anywhere; }
+    @media (max-width: 760px) {
+      header { align-items: flex-start; }
+      .grid { grid-template-columns: 1fr; }
+      main { margin-top: 1rem; }
+      .card { padding: 1.1rem; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>RAG Knowledge Desk</h1>
+      <p>Ask your documents, inspect sources, and add knowledge.</p>
+    </div>
+    <div id="health" class="status" role="status" aria-live="polite">Checking model…</div>
+  </header>
+
+  <main>
+    <div class="grid">
+      <section class="card" aria-labelledby="ask-title">
+        <h2 id="ask-title">Ask a question</h2>
+        <p class="intro">Answers are generated from the selected document folder. References include article attribution and links when available, alongside file paths, page numbers, similarity scores, and model details.</p>
+        <form id="query-form">
+          <label for="question">Question</label>
+          <textarea id="question" name="question" required placeholder="What does this company do?"></textarea>
+          <label for="docs-path">Documents folder</label>
+          <input id="docs-path" name="docs_path" value="documents/general_knowledge" required>
+          <p class="hint">Use <code>documents</code> for everything, or a subfolder such as <code>documents/acme_corp</code>.</p>
+          <label for="result-count">Maximum source passages</label>
+          <select id="result-count" name="k">
+            <option value="5" selected>5</option>
+            <option value="10">10</option>
+            <option value="20">20</option>
+          </select>
+          <button id="query-button" type="submit">Ask the knowledge base</button>
+        </form>
+        <div id="query-message" class="message" role="status" aria-live="polite"></div>
+        <section id="query-result" class="result" aria-live="polite" hidden>
+          <h3>Answer</h3>
+          <div id="answer" class="answer"></div>
+          <p id="model" class="meta"></p>
+          <h3>Sources</h3>
+          <p id="no-sources" class="hint" hidden>No document passages were retrieved for this answer.</p>
+          <ul id="sources" class="sources"></ul>
+        </section>
+      </section>
+
+      <div class="stack">
+        <section class="card" aria-labelledby="upload-title">
+          <h2 id="upload-title">Upload documents</h2>
+          <p class="intro">Add PDF, TXT, Markdown, DOCX, or RTF files to a folder under <code>documents/</code>.</p>
+          <form id="upload-form">
+            <label for="upload-files">Files</label>
+            <input id="upload-files" name="file" type="file" accept=".pdf,.txt,.md,.docx,.rtf" multiple required>
+            <label for="upload-directory">Destination folder</label>
+            <input id="upload-directory" name="directory" value="documents" required>
+            <p class="hint">Example: <code>documents/acme_corp</code>. Existing filenames are not overwritten.</p>
+            <button id="upload-button" type="submit">Upload and index</button>
+          </form>
+          <div id="upload-message" class="message" role="status" aria-live="polite"></div>
+        </section>
+
+        <section class="card" aria-labelledby="collect-title">
+          <h2 id="collect-title">Populate general knowledge</h2>
+          <p class="intro">Collect public references by topic. Preview is enabled by default; saved files go into <code>documents/general_knowledge/&lt;topic&gt;/</code>.</p>
+          <form id="collect-form">
+            <label for="collect-topics">Topics</label>
+            <input id="collect-topics" name="topics" required maxlength="1000" placeholder="stellar evolution, core collapse supernova">
+            <p class="hint">Separate multiple topics with commas (up to 10 topics).</p>
+            <label for="collect-count">Documents per topic</label>
+            <input id="collect-count" name="num_articles" type="number" min="1" max="10" value="3" required>
+            <fieldset>
+              <legend>Sources</legend>
+              <label class="check-option"><input type="checkbox" name="collect-source" value="wikipedia" checked> Wikipedia API</label>
+              <label class="check-option"><input type="checkbox" name="collect-source" value="github" checked> GitHub README API</label>
+              <label class="check-option"><input type="checkbox" name="collect-source" value="docs" checked> Documentation fallback</label>
+            </fieldset>
+            <label class="check-option"><input id="collect-dry-run" type="checkbox" checked> Preview only (dry-run; do not save files)</label>
+            <label class="check-option"><input id="collect-append" type="checkbox"> Add to an existing topic folder</label>
+            <button id="collect-button" type="submit">Preview collection</button>
+          </form>
+          <div id="collect-message" class="message" role="status" aria-live="polite"></div>
+          <ul id="collection-results" class="collection-results" hidden></ul>
+          <p class="hint">Custom HTML/PDF URLs and RSS feeds are available from <code>populate_general_knowledge.py</code> in the terminal. Collection uses public sources and may take a little while.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    "use strict";
+
+    async function requestJson(url, options) {
+      const response = await fetch(url, options);
+      let data = {};
+      try {
+        data = await response.json();
+      } catch (_) {
+        data = {};
+      }
+      if (!response.ok) {
+        const detail = data.detail;
+        throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail || "Request failed."));
+      }
+      return data;
+    }
+
+    function showMessage(element, text, kind) {
+      element.textContent = text;
+      element.className = "message " + (kind || "");
+    }
+
+    async function checkHealth() {
+      const element = document.getElementById("health");
+      try {
+        const data = await requestJson("/health");
+        element.textContent = "";
+        const status = document.createElement("strong");
+        status.textContent = "Model ready";
+        const backend = document.createElement("span");
+        backend.textContent = data.provider + " / " + data.model;
+        element.append(status, backend);
+      } catch (error) {
+        element.textContent = "Model unavailable: " + error.message;
+        element.classList.add("error");
+      }
+    }
+
+    document.getElementById("query-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const button = document.getElementById("query-button");
+      const message = document.getElementById("query-message");
+      const result = document.getElementById("query-result");
+      button.disabled = true;
+      button.textContent = "Searching…";
+      result.hidden = true;
+      showMessage(message, "Searching documents and generating an answer…");
+      try {
+        const data = await requestJson("/query", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            question: document.getElementById("question").value,
+            docs_path: document.getElementById("docs-path").value,
+            k: Number(document.getElementById("result-count").value)
+          })
+        });
+        document.getElementById("answer").textContent = data.answer || "";
+        document.getElementById("model").textContent = "Model: " + (data.model_used || "not reported");
+        const list = document.getElementById("sources");
+        list.replaceChildren();
+        const sources = Array.isArray(data.sources) ? data.sources : [];
+        document.getElementById("no-sources").hidden = sources.length > 0;
+        for (const source of sources) {
+          const item = document.createElement("li");
+          const title = document.createElement("strong");
+          title.textContent = source.article_title || source.file_path || "Unknown source";
+          const attribution = document.createElement("span");
+          attribution.textContent = "From: " + (source.source || "Local document");
+          item.append(title, attribution);
+
+          if (typeof source.source_url === "string" && source.source_url) {
+            const linkRow = document.createElement("span");
+            linkRow.append(document.createTextNode("Web link: "));
+            const link = document.createElement("a");
+            link.textContent = source.source_url;
+            try {
+              const parsedUrl = new URL(source.source_url);
+              if (["http:", "https:"].includes(parsedUrl.protocol) && !parsedUrl.username && !parsedUrl.password) {
+                link.href = parsedUrl.href;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+              }
+            } catch (_) {
+              // Keep malformed metadata visible as text, but never make it a link.
+            }
+            linkRow.append(link);
+            item.append(linkRow);
+          }
+
+          const details = document.createElement("span");
+          const page = source.page == null ? "Page not available" : "Page " + source.page;
+          const score = Number(source.similarity_score);
+          const similarity = Number.isFinite(score) ? (score * 100).toFixed(1) + "% similarity" : "Score not available";
+          details.textContent = "File: " + (source.file_path || "Unknown file") + " · " + page + " · " + similarity;
+          item.append(details);
+          list.append(item);
+        }
+        result.hidden = false;
+        showMessage(message, "Answer ready.", "success");
+      } catch (error) {
+        showMessage(message, error.message, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = "Ask the knowledge base";
+      }
+    });
+
+    document.getElementById("upload-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const button = document.getElementById("upload-button");
+      const message = document.getElementById("upload-message");
+      const files = document.getElementById("upload-files").files;
+      if (!files.length) {
+        showMessage(message, "Choose at least one file.", "error");
+        return;
+      }
+      const form = new FormData();
+      for (const file of files) {
+        form.append("file", file);
+      }
+      form.append("directory", document.getElementById("upload-directory").value);
+      button.disabled = true;
+      button.textContent = "Uploading and indexing…";
+      showMessage(message, "Uploading files and rebuilding the index…");
+      try {
+        const data = await requestJson("/upload", {method: "POST", body: form});
+        const names = Array.isArray(data.uploaded_files) ? data.uploaded_files.join(", ") : "";
+        showMessage(
+          message,
+          "Uploaded " + names + ". Indexed " + data.indexed_chunks + " chunk(s).",
+          "success"
+        );
+      } catch (error) {
+        showMessage(message, error.message, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = "Upload and index";
+      }
+    });
+
+    document.getElementById("collect-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const button = document.getElementById("collect-button");
+      const message = document.getElementById("collect-message");
+      const resultList = document.getElementById("collection-results");
+      const topics = document.getElementById("collect-topics").value
+        .split(",").map(function (topic) { return topic.trim(); }).filter(Boolean);
+      const sources = Array.from(document.querySelectorAll('input[name="collect-source"]:checked'))
+        .map(function (input) { return input.value; });
+      if (!topics.length || topics.length > 10) {
+        showMessage(message, "Enter between 1 and 10 topics.", "error");
+        return;
+      }
+      if (!sources.length) {
+        showMessage(message, "Select at least one source.", "error");
+        return;
+      }
+
+      const dryRun = document.getElementById("collect-dry-run").checked;
+      button.disabled = true;
+      button.textContent = dryRun ? "Previewing…" : "Collecting…";
+      resultList.replaceChildren();
+      resultList.hidden = true;
+      showMessage(message, dryRun ? "Checking available sources; no files will be written…" : "Collecting references. This may take a little while…");
+      try {
+        const data = await requestJson("/collect", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            topics: topics,
+            num_articles: Number(document.getElementById("collect-count").value),
+            sources: sources,
+            dry_run: dryRun,
+            append: document.getElementById("collect-append").checked
+          })
+        });
+        for (const item of data.results || []) {
+          const entry = document.createElement("li");
+          const title = document.createElement("strong");
+          title.textContent = item.topic + ": " + item.documents_collected + " document(s)";
+          const folder = document.createElement("span");
+          folder.textContent = item.error
+            ? item.error
+            : item.documents_collected === 0
+              ? "No new documents; this topic may already be populated or no selected source matched."
+              : (data.dry_run ? "Would save to " : "Saved in ") + item.folder;
+          entry.append(title, folder);
+          if (Array.isArray(item.warnings) && item.warnings.length) {
+            const warnings = document.createElement("span");
+            warnings.className = "error";
+            warnings.textContent = item.warnings.join(" ");
+            entry.append(warnings);
+          }
+          resultList.append(entry);
+        }
+        resultList.hidden = false;
+        const action = data.dry_run ? "Preview complete." : "Collection complete.";
+        showMessage(
+          message,
+          action + " " + data.total_documents + " document(s) across " + data.results.length + " topic(s).",
+          data.errors && data.errors.length ? "error" : "success"
+        );
+      } catch (error) {
+        showMessage(message, error.message, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = document.getElementById("collect-dry-run").checked
+          ? "Preview collection"
+          : "Collect and save";
+      }
+    });
+
+    document.getElementById("collect-dry-run").addEventListener("change", function (event) {
+      document.getElementById("collect-button").textContent = event.target.checked
+        ? "Preview collection"
+        : "Collect and save";
+    });
+
+    checkHealth();
+  </script>
+</body>
+</html>

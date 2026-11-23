@@ -5,8 +5,10 @@ different document formats (PDF, TXT, DOCX, MD) with consistent interfaces.
 """
 
 import io
+import json
+import re
 from abc import ABC, abstractmethod
-from typing import Optional, List, Dict, Union, BinaryIO
+from typing import Optional, List, Dict, Union, BinaryIO, Any
 
 
 # Type alias for supported document types
@@ -74,12 +76,42 @@ class MarkdownParser(BaseParser):
     
     def parse(self, file_path: str, stream: BinaryIO) -> Document:
         text = stream.read().decode('utf-8', errors='ignore')
+        frontmatter_match = re.match(
+            r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)",
+            text,
+            re.DOTALL,
+        )
+        frontmatter: Dict[str, Any] = {}
+        if frontmatter_match:
+            for line in frontmatter_match.group(1).splitlines():
+                key, separator, value = line.partition(":")
+                if not separator or not key.strip():
+                    continue
+                value = value.strip()
+                if value.startswith('"'):
+                    try:
+                        parsed_value = json.loads(value)
+                    except json.JSONDecodeError:
+                        parsed_value = value
+                elif len(value) >= 2 and value[0] == value[-1] == "'":
+                    parsed_value = value[1:-1].replace("''", "'")
+                elif re.fullmatch(r"-?\d+", value):
+                    parsed_value = int(value)
+                else:
+                    parsed_value = value
+                frontmatter[key.strip()] = parsed_value
+            text = text[frontmatter_match.end():].lstrip("\r\n")
+
+        title_match = re.search(r"(?m)^#\s+(.+?)\s*#*\s*$", text)
         metadata = {
             'filename': os.path.basename(file_path),
             'original_filename': file_path.split('/')[-1].split('\\')[-1],
             'content_type': 'text/markdown',
             'parser': 'markdown'
         }
+        metadata.update(frontmatter)
+        if not metadata.get("article_title") and title_match:
+            metadata["article_title"] = title_match.group(1).strip()
         
         return Document(
             content=text,

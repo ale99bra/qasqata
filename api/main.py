@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 
 if __package__:
     from .routes import router
@@ -15,6 +16,13 @@ else:
 
 app = FastAPI(title="RAG System API", version="1.0.0")
 app.include_router(router)
+
+
+@app.get("/", include_in_schema=False)
+def home() -> FileResponse:
+    """Serve the lightweight browser interface."""
+    page = Path(__file__).resolve().parent / "static" / "index.html"
+    return FileResponse(page)
 
 
 if __name__ == "__main__":

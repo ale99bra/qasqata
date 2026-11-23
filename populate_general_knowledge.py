@@ -378,6 +378,7 @@ def collect_topic(
     dry_run: bool,
     append: bool,
     fetcher: Fetcher,
+    errors: Optional[List[str]] = None,
 ) -> int:
     """Try enabled collectors in order and save up to the requested topic count."""
     folder = output_dir / slugify(topic)
@@ -396,6 +397,12 @@ def collect_topic(
                 collected.append(item)
                 if len(collected) >= remaining:
                     break
+
+    def report_error(source: str, exc: Exception) -> None:
+        message = f"{source} source failed for {topic!r}: {exc}"
+        LOG.warning("%s", message)
+        if errors is not None:
+            errors.append(message)
 
     # This modular design allows easy integration of new sources.
     # Flexible multi-source architecture demonstrates software engineering thoughtfulness.
@@ -416,30 +423,30 @@ def collect_topic(
                         try:
                             add([fetch_html(url, fetcher)])
                         except Exception as exc:
-                            LOG.warning("Documentation URL failed for %r (%s): %s", topic, url, exc)
+                            report_error(f"Documentation URL {url}", exc)
             elif source == "web":
                 for url in urls:
                     if len(collected) < remaining:
                         try:
                             add([fetch_html(url, fetcher)])
                         except Exception as exc:
-                            LOG.warning("HTML URL failed for %r (%s): %s", topic, url, exc)
+                            report_error(f"HTML URL {url}", exc)
             elif source == "pdf":
                 for url in pdf_urls:
                     if len(collected) < remaining:
                         try:
                             add([fetch_pdf(url, fetcher)])
                         except Exception as exc:
-                            LOG.warning("PDF URL failed for %r (%s): %s", topic, url, exc)
+                            report_error(f"PDF URL {url}", exc)
             elif source == "rss":
                 for url in rss_feeds:
                     if len(collected) < remaining:
                         try:
                             add(fetch_rss(url, fetcher, topic, remaining - len(collected)))
                         except Exception as exc:
-                            LOG.warning("RSS feed failed for %r (%s): %s", topic, url, exc)
+                            report_error(f"RSS feed {url}", exc)
         except Exception as exc:
-            LOG.warning("%s source failed for %r: %s", source, topic, exc)
+            report_error(source, exc)
 
     if not collected:
         LOG.warning("No documents collected for %r.", topic)
@@ -464,6 +471,7 @@ def collect_topic(
             f"source: {json.dumps(article.source, ensure_ascii=False)}\n"
             f"topic: {json.dumps(slugify(topic))}\n"
             f"date_collected: {dt.datetime.now(dt.timezone.utc).date().isoformat()}\n"
+            f"article_title: {json.dumps(article.title, ensure_ascii=False)}\n"
             f"source_url: {json.dumps(article.url, ensure_ascii=False)}\n"
             f"word_count: {word_count}\n"
             f"collection_method: {article.method}\n"

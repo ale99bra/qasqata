@@ -36,6 +36,20 @@ fallback. Embeddings use the configured Sentence Transformers model locally.
 The first indexing/query operation downloads the embedding model if it is not
 already cached locally.
 
+## Browser interface
+
+Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) after starting the API.
+Ask questions against `documents/` or a company/topic subfolder; responses show
+the answer, model, source file, page when available, and similarity score.
+Collected Markdown references also show the source name, article title, and
+clickable original URL when those fields are available.
+Upload supported files to a folder under `documents/` and see the indexed chunk
+count. The “Populate general knowledge” form accepts comma-separated topics,
+article count, and source choices. It starts in dry-run mode so you can preview
+before saving; uncheck the option to write into
+`documents/general_knowledge/<topic>/`. Collections use public sources and may
+take a little while.
+
 ## API
 
 Check the selected backend:
@@ -59,6 +73,15 @@ Upload one or more files using the same multipart `file` field. The optional
 curl.exe -X POST http://127.0.0.1:8000/upload `
   -F "file=@company_info.pdf" `
   -F "directory=acme_corp"
+```
+
+Collect general-knowledge articles through the API. Dry-run is on by default;
+set it to `false` to save files:
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/collect `
+  -H "Content-Type: application/json" `
+  -d '{"topics":["stellar evolution"],"num_articles":2,"sources":["wikipedia","github","docs"],"dry_run":true}'
 ```
 
 Queries return an answer, source paths with PDF page numbers when available,

@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Literal, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from openai import APIError
@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from src.config import get_llm
 from src.document_parser import parse_document
 from src.rag_pipeline import RagPipeline
+from populate_general_knowledge import Fetcher, collect_topic, slugify
 
 router = APIRouter()
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +25,17 @@ class QueryRequest(BaseModel):
     question: str = Field(min_length=1)
     docs_path: str = "documents"
     k: int = Field(default=5, ge=1, le=20)
+
+
+class CollectionRequest(BaseModel):
+    topics: List[str] = Field(min_length=1, max_length=10)
+    num_articles: int = Field(default=3, ge=1, le=10)
+    sources: List[Literal["wikipedia", "github", "docs"]] = Field(
+        default_factory=lambda: ["wikipedia", "github", "docs"],
+        min_length=1,
+    )
+    dry_run: bool = True
+    append: bool = False
 
 
 def _resolve_docs_path(docs_path: str, require_existing: bool = True) -> Path:
@@ -153,8 +165,21 @@ def query(request: QueryRequest) -> Dict[str, Any]:
             continue
         seen_sources.add(key)
         distance = float(chunk.get("distance", 0.0))
+        source_details = {
+            field: metadata[field]
+            for field in (
+                "source",
+                "article_title",
+                "source_url",
+                "topic",
+                "date_collected",
+                "collection_method",
+            )
+            if metadata.get(field) not in (None, "")
+        }
         sources.append({
             "file_path": file_path,
+            **source_details,
             "page": page,
             "similarity_score": max(0.0, min(1.0, 1.0 - distance / 2.0)),
         })
@@ -163,6 +188,60 @@ def query(request: QueryRequest) -> Dict[str, Any]:
         "answer": result["response"],
         "sources": sources,
         "model_used": result.get("model_used"),
+    }
+
+
+@router.post("/collect")
+def collect(request: CollectionRequest) -> Dict[str, Any]:
+    topics = [topic.strip() for topic in request.topics]
+    if any(not topic for topic in topics):
+        raise HTTPException(status_code=422, detail="topics must not contain blank values")
+    if any(len(topic) > 100 for topic in topics):
+        raise HTTPException(status_code=422, detail="each topic must be at most 100 characters")
+    if not request.sources:
+        raise HTTPException(status_code=422, detail="select at least one collection source")
+
+    output_dir = DOCUMENTS_ROOT / "general_knowledge"
+    fetcher = Fetcher()
+    results = []
+    errors = []
+    for topic in dict.fromkeys(topics):
+        source_errors = []
+        try:
+            count = collect_topic(
+                topic=topic,
+                output_dir=output_dir,
+                num_articles=request.num_articles,
+                sources=request.sources,
+                urls=[],
+                pdf_urls=[],
+                rss_feeds=[],
+                dry_run=request.dry_run,
+                append=request.append,
+                fetcher=fetcher,
+                errors=source_errors,
+            )
+            results.append({
+                "topic": topic,
+                "documents_collected": count,
+                "folder": (Path("documents") / "general_knowledge" / slugify(topic)).as_posix(),
+                "warnings": source_errors,
+            })
+        except (OSError, RuntimeError, ValueError) as exc:
+            errors.append({"topic": topic, "error": str(exc)})
+            results.append({
+                "topic": topic,
+                "documents_collected": 0,
+                "folder": (Path("documents") / "general_knowledge" / slugify(topic)).as_posix(),
+                "error": str(exc),
+                "warnings": source_errors,
+            })
+
+    return {
+        "dry_run": request.dry_run,
+        "results": results,
+        "total_documents": sum(result["documents_collected"] for result in results),
+        "errors": errors,
     }
 
 

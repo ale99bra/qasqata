@@ -51,6 +51,7 @@ def test_source_failure_falls_back_and_writes_attributed_markdown(tmp_path, monk
     assert len(files) == 1
     text = files[0].read_text(encoding="utf-8")
     assert text.startswith("---\nsource: \"GitHub README API\"")
+    assert 'article_title: "Vector Search"' in text
     assert 'source_url: "https://github.com/example/vector-search"' in text
     assert "collection_method: api_fetch" in text
     assert "Useful public documentation." in text
