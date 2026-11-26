@@ -93,6 +93,11 @@ class MarkdownParser(BaseParser):
                         parsed_value = json.loads(value)
                     except json.JSONDecodeError:
                         parsed_value = value
+                elif value.startswith(("[", "{")):
+                    try:
+                        parsed_value = json.loads(value)
+                    except json.JSONDecodeError:
+                        parsed_value = value
                 elif len(value) >= 2 and value[0] == value[-1] == "'":
                     parsed_value = value[1:-1].replace("''", "'")
                 elif re.fullmatch(r"-?\d+", value):
@@ -137,7 +142,7 @@ class PDFParser(BaseParser):
             'filename': os.path.basename(file_path),
             'original_filename': file_path.split('/')[-1].split('\\')[-1],
             'content_type': 'application/pdf',
-            'parser': 'pymupdf',
+            'parser': 'pdfplumber',
             'num_pages': page_count,
             'page_texts': text_pages
         }
@@ -245,7 +250,7 @@ def parse_document(file_path: str) -> Document:
             "Supported formats:\n"
             "  - .txt (plain text)\n"
             "  - .md (markdown)\n"
-            "  - .pdf (PDF documents, requires PyMuPDF)\n"
+            "  - .pdf (PDF documents, requires pdfplumber)\n"
             "  - .docx (Word documents, requires python-docx)"
         ) from e
 

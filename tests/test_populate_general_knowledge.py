@@ -1,34 +1,39 @@
-import json
+import pytest
 
 from populate_general_knowledge import (
     Article,
     Fetcher,
     MarkdownHTMLParser,
     collect_topic,
-    collect_documents,
     fetch_rss,
     parse_args,
-    read_config,
 )
 
 
-def test_source_failure_falls_back_and_writes_attributed_markdown(tmp_path, monkeypatch):
+def test_unavailable_source_falls_back_to_cc0_wikidata(tmp_path, monkeypatch):
     import populate_general_knowledge as collector
 
-    def wikipedia_unavailable(*_args):
-        raise RuntimeError("offline")
+    def nasa_unavailable(*_args):
+        raise RuntimeError("rights service unavailable")
 
-    monkeypatch.setattr(collector, "fetch_wikipedia", wikipedia_unavailable)
     monkeypatch.setattr(
         collector,
-        "fetch_github",
+        "fetch_nasa_ntrs",
+        nasa_unavailable,
+    )
+    monkeypatch.setattr(
+        collector,
+        "fetch_wikidata",
         lambda *_args: [
             Article(
-                "Vector Search",
-                "GitHub README API",
-                "https://github.com/example/vector-search",
-                "api_fetch",
-                "# Vector Search\n\nUseful public documentation.",
+                "Stellar evolution",
+                "Wikidata structured data",
+                "https://www.wikidata.org/wiki/Q123",
+                "wikidata_api",
+                "# Stellar evolution\n\nCC0 structured fact.",
+                source_license="CC0-1.0",
+                license_url="https://www.wikidata.org/wiki/Wikidata:Copyright",
+                references=["https://example.test/statement-source"],
             )
         ],
     )
@@ -37,7 +42,7 @@ def test_source_failure_falls_back_and_writes_attributed_markdown(tmp_path, monk
         "Vector Search",
         tmp_path,
         1,
-        ["wikipedia", "github"],
+        ["nasa_ntrs", "wikidata"],
         [],
         [],
         [],
@@ -50,11 +55,13 @@ def test_source_failure_falls_back_and_writes_attributed_markdown(tmp_path, monk
     assert count == 1
     assert len(files) == 1
     text = files[0].read_text(encoding="utf-8")
-    assert text.startswith("---\nsource: \"GitHub README API\"")
-    assert 'article_title: "Vector Search"' in text
-    assert 'source_url: "https://github.com/example/vector-search"' in text
-    assert "collection_method: api_fetch" in text
-    assert "Useful public documentation." in text
+    assert text.startswith("---\nsource: \"Wikidata structured data\"")
+    assert 'article_title: "Stellar evolution"' in text
+    assert 'source_url: "https://www.wikidata.org/wiki/Q123"' in text
+    assert 'source_license: "CC0-1.0"' in text
+    assert 'references: ["https://example.test/statement-source"]' in text
+    assert "collection_method: wikidata_api" in text
+    assert "CC0 structured fact." in text
 
 
 def test_dry_run_does_not_create_topic_folder(tmp_path, monkeypatch):
@@ -62,15 +69,23 @@ def test_dry_run_does_not_create_topic_folder(tmp_path, monkeypatch):
 
     monkeypatch.setattr(
         collector,
-        "fetch_wikipedia",
-        lambda *_args: [Article("Article", "Wikipedia API", "https://example.test/a", "api_fetch", "text")],
+        "fetch_wikidata",
+        lambda *_args: [Article(
+            "Article",
+            "Wikidata structured data",
+            "https://www.wikidata.org/wiki/Q123",
+            "wikidata_api",
+            "text",
+            source_license="CC0-1.0",
+            license_url="https://www.wikidata.org/wiki/Wikidata:Copyright",
+        )],
     )
 
     count = collect_topic(
         "Example",
         tmp_path,
         1,
-        ["wikipedia"],
+        ["wikidata"],
         [],
         [],
         [],
@@ -88,10 +103,18 @@ def test_existing_topic_is_skipped_without_append(tmp_path, monkeypatch):
 
     folder = tmp_path / "existing"
     folder.mkdir()
-    (folder / "already.md").write_text("existing", encoding="utf-8")
+    (folder / "already.md").write_text(
+        '---\n'
+        'source: "Wikidata structured data"\n'
+        'collection_method: wikidata_api\n'
+        'source_license: "CC0-1.0"\n'
+        'license_url: "https://www.wikidata.org/wiki/Wikidata:Copyright"\n'
+        '---\n\nExisting CC0 data.\n',
+        encoding="utf-8",
+    )
     monkeypatch.setattr(
         collector,
-        "fetch_wikipedia",
+        "fetch_wikidata",
         lambda *_args: (_ for _ in ()).throw(AssertionError("collector should not run")),
     )
 
@@ -99,7 +122,7 @@ def test_existing_topic_is_skipped_without_append(tmp_path, monkeypatch):
         "Existing",
         tmp_path,
         1,
-        ["wikipedia"],
+        ["wikidata"],
         [],
         [],
         [],
@@ -109,7 +132,50 @@ def test_existing_topic_is_skipped_without_append(tmp_path, monkeypatch):
     )
 
     assert count == 0
-    assert (folder / "already.md").read_text(encoding="utf-8") == "existing"
+    assert "Existing CC0 data." in (folder / "already.md").read_text(encoding="utf-8")
+
+
+def test_legacy_unlicensed_topic_does_not_block_safe_repopulation(tmp_path, monkeypatch):
+    import populate_general_knowledge as collector
+
+    folder = tmp_path / "example"
+    folder.mkdir()
+    legacy_file = folder / "wikipedia.md"
+    legacy_file.write_text(
+        '---\nsource: "Wikipedia API"\ncollection_method: api_fetch\n---\nLegacy text.\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        collector,
+        "fetch_wikidata",
+        lambda *_args: [Article(
+            "Example",
+            "Wikidata structured data",
+            "https://www.wikidata.org/wiki/Q123",
+            "wikidata_api",
+            "An approved fact.",
+            source_license="CC0-1.0",
+            license_url="https://www.wikidata.org/wiki/Wikidata:Copyright",
+        )],
+    )
+
+    count = collect_topic(
+        "Example",
+        tmp_path,
+        1,
+        ["wikidata"],
+        [],
+        [],
+        [],
+        False,
+        False,
+        Fetcher(delay=0),
+    )
+
+    files = list(folder.glob("*.md"))
+    assert count == 1
+    assert len(files) == 2
+    assert legacy_file.read_text(encoding="utf-8").endswith("Legacy text.\n")
 
 
 def test_html_parser_keeps_markdown_structure_and_omits_navigation():
@@ -165,20 +231,16 @@ def test_rss_reader_supports_atom_link_attributes_and_topic_filter():
     assert "New Python features." in articles[0].content
 
 
-def test_cli_accepts_multiple_topics_and_source_config(tmp_path):
-    config_path = tmp_path / "sources.json"
-    config_path.write_text(json.dumps({"urls": ["https://example.test/docs"]}), encoding="utf-8")
-    args = parse_args(["--topics", "python,ml", "--config", str(config_path)])
+def test_cli_accepts_multiple_topics_and_defaults_to_rights_filtered_sources():
+    args = parse_args(["--topics", "astronomy,physics"])
 
-    assert args.topics_list == ["python", "ml"]
-    assert read_config(config_path)["urls"] == ["https://example.test/docs"]
+    assert args.topics_list == ["astronomy", "physics"]
+    assert args.sources_list == ["wikidata", "nasa_ntrs"]
 
 
-def test_invalid_config_is_reported_without_network_requests(tmp_path):
-    result = collect_documents([
-        "--topic", "example",
-        "--config", str(tmp_path / "missing.json"),
-    ])
+def test_cli_rejects_non_public_domain_sources_and_arbitrary_urls():
+    with pytest.raises(SystemExit):
+        parse_args(["--topic", "example", "--sources", "wikipedia"])
 
-    assert result["total_documents"] == 0
-    assert result["errors"]
+    with pytest.raises(SystemExit):
+        parse_args(["--topic", "example", "--url", "https://example.test/article"])

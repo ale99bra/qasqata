@@ -40,9 +40,26 @@ already cached locally.
 
 Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) after starting the API.
 Ask questions against `documents/` or a company/topic subfolder; responses show
-the answer, model, source file, page when available, and similarity score.
+the answer, model, source file, page when available, similarity score, and
+elapsed query time. Folder pickers list existing document folders; custom paths
+remain available for new upload destinations.
 Collected Markdown references also show the source name, article title, and
 clickable original URL when those fields are available.
+The optional “Search approved public sources” checkbox is off by default. When
+enabled, unrelated/weak local matches are discarded and the system searches
+Wikipedia, Wikidata, NASA NTRS, and OpenAlex; for relevant local passages, the
+LLM judges whether more evidence is needed. Wikipedia article text is generally
+available under CC BY-SA 4.0; the interface provides article, revision-history,
+and license links. Page-specific notices, third-party exceptions, and
+share-alike obligations may apply. Enabling external research explicitly opts
+into these sources for that query. Query-time results are not saved
+automatically.
+OpenAlex can also return bibliographic metadata as research leads. That
+metadata is labeled separately and is never treated as evidence; linked work
+text is not fetched, and each work's license may be unknown.
+Each query response also states whether external research was fetched, whether
+local passages were retrieved, and that rights in local files are not verified
+by the system. This is a provenance notice, not a legal-liability waiver.
 Upload supported files to a folder under `documents/` and see the indexed chunk
 count. The “Populate general knowledge” form accepts comma-separated topics,
 article count, and source choices. It starts in dry-run mode so you can preview
@@ -63,8 +80,25 @@ Ask a question (the `docs_path` must be `documents/` or a subdirectory):
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/query `
   -H "Content-Type: application/json" `
-  -d '{"question":"What does this company do?","docs_path":"documents/acme_corp"}'
+  -d '{"question":"What does this company do?","docs_path":"documents/company_name"}'
 ```
+
+For an explicit per-query public-source search opt-in:
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/query `
+  -H "Content-Type: application/json" `
+  -d '{"question":"What is stellar evolution?","docs_path":"documents/general_knowledge","allow_external_research":true}'
+```
+
+The application filters local passages using a similarity relevance gate. If
+none are relevant, it searches directly; otherwise, the model may request a
+bounded search if local evidence is incomplete. When enabled, Wikipedia text
+is included with its article, contributor-history, revision, and license
+references; Wikidata and NASA use their respective rights gates. OpenAlex is
+metadata-only. The application, not the model, enforces source selection and
+attribution. Results are ephemeral for that answer; `/query` never writes them
+to disk.
 
 Upload one or more files using the same multipart `file` field. The optional
 `directory` field selects a subdirectory under `documents/`:
@@ -72,7 +106,7 @@ Upload one or more files using the same multipart `file` field. The optional
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/upload `
   -F "file=@company_info.pdf" `
-  -F "directory=acme_corp"
+  -F "directory=documents/company_name"
 ```
 
 Collect general-knowledge articles through the API. Dry-run is on by default;
@@ -81,77 +115,75 @@ set it to `false` to save files:
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/collect `
   -H "Content-Type: application/json" `
-  -d '{"topics":["stellar evolution"],"num_articles":2,"sources":["wikipedia","github","docs"],"dry_run":true}'
+  -d '{"topics":["stellar evolution"],"num_articles":2,"sources":["wikidata","nasa_ntrs"],"dry_run":true}'
 ```
 
-Queries return an answer, source paths with PDF page numbers when available,
-similarity scores, and the selected model. A directory with no supported
-documents is still queried using the configured LLM's general knowledge and
-returns an empty source list.
+Queries return an answer, local source paths/page numbers, external source
+metadata and rights information when used, similarity scores, and the selected
+model. A local-only query with no supported documents can still be answered
+using the configured LLM's general knowledge; external research is separately
+opt-in.
 
 ## Populate general knowledge
 
-`populate_general_knowledge.py` collects public, attributed reference material
-into topic folders under `documents/general_knowledge/`. It tries the enabled
-sources in order and continues when one is unavailable. The built-in sources
-are the Wikipedia API, GitHub repository README API, the Python tutorial,
-custom HTML/PDF URLs, and RSS/Atom feeds. Requests use a descriptive user agent,
-are paced per host, and check `robots.txt` for scraped pages and feeds. Standard
-library networking is used; PDF extraction uses the project's `pdfplumber`
-dependency.
+`populate_general_knowledge.py` defaults to two allowlisted sources:
 
 ```powershell
-python populate_general_knowledge.py --topic "Python basics" --num-articles 2
-python populate_general_knowledge.py --topics python,ml,docker --dry-run
-python populate_general_knowledge.py --topic "Vector databases" --url https://example.org/guide
-python populate_general_knowledge.py --topic python --config sources.json --append --verbose
+python populate_general_knowledge.py --topic "stellar evolution" --num-articles 3 --dry-run
+python populate_general_knowledge.py --topics astronomy,physics --sources wikidata,nasa_ntrs
 ```
 
-The optional JSON config accepts custom page URLs, direct PDF URLs, and RSS or
-Atom feeds:
+Wikidata contributes structured entity descriptions and selected statements
+under its CC0 data dedication, with entity and statement-reference URLs. NASA
+NTRS text is fetched only when the individual record says the work belongs to
+the U.S. Government, contains no third-party material, has no contractor or
+publisher ownership, has a public-use determination, is publicly distributed,
+and offers a text download. Its rights scope is recorded as the United States.
+Unknown or failing checks cause the text to be skipped, not guessed.
 
-```json
-{
-  "urls": ["https://docs.example.org/guide"],
-  "pdf_urls": ["https://example.org/whitepaper.pdf"],
-  "rss_feeds": ["https://example.org/feed.xml"]
-}
-```
-
-`--url-file` accepts one HTML URL per line; blank lines and `#` comments are
-ignored. Set `--sources` to an ordered comma-separated list such as
-`wikipedia,github,web,pdf,rss`. Topic folders with Markdown files are skipped
-unless `--append` is specified. `--dry-run` fetches and previews content without
-writing files. Output files include YAML frontmatter with attribution and
-collection date, use timestamped names, and are written atomically. Content is
-truncated at 50,000 characters. Verify source terms and reuse rights before
-including collected material in a portfolio or distributing it.
+The persistent collector intentionally does not save Wikipedia text, public
+GitHub READMEs, arbitrary URLs, or generic web pages under this strict policy.
+Public availability is not a content license. Dry-run previews without writing
+files; otherwise eligible results are saved atomically with source, title, URL,
+rights basis, and date metadata. Existing topic folders are skipped unless
+`--append` is specified. The separate query-time Wikipedia option is ephemeral
+and carries attribution; it is not a public-domain designation.
 
 Example collected document:
 
 ```markdown
 ---
-source: "Wikipedia API"
-topic: "python_basics"
+source: "Wikidata structured data"
+topic: "stellar_evolution"
 date_collected: 2026-11-23
-source_url: "https://en.wikipedia.org/wiki/Python_(programming_language)"
-word_count: 1250
-collection_method: api_fetch
+article_title: "Stellar evolution"
+source_url: "https://www.wikidata.org/wiki/Q..."
+source_license: "CC0-1.0"
+license_url: "https://www.wikidata.org/wiki/Wikidata:Copyright"
+collection_method: wikidata_api
 ---
 
-# Python (programming language)
+# Stellar evolution
 
-Collected source content...
+CC0 structured entity description and selected factual statements...
 ```
 
 For recurring collection, create a Windows Task Scheduler task with
 `.venv\Scripts\python.exe` as the program, the script and topic arguments as
 parameters, and the project root as the working directory.
 
-Limitations: collection is sequential and paced, public API quotas still apply,
-RSS imports feed summaries rather than full linked articles, and image-only
-PDFs need OCR before their text can be indexed. Add a custom URL or a dedicated
-collector to support another documentation source.
+Limitations: Wikidata provides structured facts rather than long-form
+explanations. NASA NTRS rights checks are conservative and U.S.-scope only;
+they are not a guarantee of zero legal risk. Wikipedia article text is used
+under CC BY-SA 4.0 with links to the article and revision history; third-party
+exceptions and share-alike obligations may apply. OpenAlex and Semantic Scholar
+can help find bibliographic records, but their APIs do not automatically grant
+rights to linked article text. The OpenAlex API data itself is CC0; this applies
+to the metadata candidate, not the underlying paper. Previously collected
+Wikipedia API Markdown files with an English Wikipedia article URL are indexed
+with CC BY-SA attribution, but their exact revisions were not recorded. Other
+items with missing or unapproved rights metadata remain on disk but are excluded
+from indexing under `documents/general_knowledge/`.
 
 ## Provider selection
 

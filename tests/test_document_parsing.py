@@ -18,6 +18,7 @@ def test_parse_pdf_preserves_page_boundaries(tmp_path):
 
     assert document.metadata["num_pages"] == 2
     assert document.metadata["page_texts"] == ["", ""]
+    assert document.metadata["parser"] == "pdfplumber"
 
 
 def test_parse_rtf_document(tmp_path):

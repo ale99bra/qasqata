@@ -114,8 +114,19 @@
           <label for="question">Question</label>
           <textarea id="question" name="question" required placeholder="What does this company do?"></textarea>
           <label for="docs-path">Documents folder</label>
-          <input id="docs-path" name="docs_path" value="documents/general_knowledge" required>
-          <p class="hint">Use <code>documents</code> for everything, or a subfolder such as <code>documents/acme_corp</code>.</p>
+          <select id="docs-path" name="docs_path" required>
+            <option value="documents">documents</option>
+            <option value="documents/general_knowledge" selected>documents/general_knowledge</option>
+            <option value="__custom__">Custom path…</option>
+          </select>
+          <div id="docs-path-custom-wrap" hidden>
+            <label for="docs-path-custom">Custom documents folder</label>
+            <input id="docs-path-custom" type="text" placeholder="documents/company_name">
+          </div>
+          <p id="folder-status" class="hint" role="status" aria-live="polite">Loading folders…</p>
+          <p class="hint">Choose an existing folder or select <em>Custom path…</em> to enter one.</p>
+          <label class="check-option"><input id="allow-external-research" type="checkbox"> Allow Wikipedia and other approved public sources to find cited information for this query when local evidence is insufficient</label>
+          <p class="hint">Off by default. When enabled, the question may be sent to Wikipedia, Wikidata, NASA NTRS, and OpenAlex. Wikipedia text is generally under CC BY-SA 4.0; answers include article, revision-history, and license links. Check page notices; third-party exceptions or share-alike obligations may apply. Wikidata is CC0, NASA text must pass record-level rights checks, and OpenAlex provides metadata only. Results are not saved.</p>
           <label for="result-count">Maximum source passages</label>
           <select id="result-count" name="k">
             <option value="5" selected>5</option>
@@ -125,13 +136,19 @@
           <button id="query-button" type="submit">Ask the knowledge base</button>
         </form>
         <div id="query-message" class="message" role="status" aria-live="polite"></div>
+        <p id="query-duration" class="meta" role="status" aria-live="polite"></p>
         <section id="query-result" class="result" aria-live="polite" hidden>
           <h3>Answer</h3>
           <div id="answer" class="answer"></div>
+          <p id="provenance-notice" class="hint"></p>
           <p id="model" class="meta"></p>
           <h3>Sources</h3>
           <p id="no-sources" class="hint" hidden>No document passages were retrieved for this answer.</p>
           <ul id="sources" class="sources"></ul>
+          <section id="research-candidate-section" hidden>
+            <h3>Research candidates (metadata only; not used as answer evidence)</h3>
+            <ul id="research-candidates" class="sources"></ul>
+          </section>
         </section>
       </section>
 
@@ -143,8 +160,15 @@
             <label for="upload-files">Files</label>
             <input id="upload-files" name="file" type="file" accept=".pdf,.txt,.md,.docx,.rtf" multiple required>
             <label for="upload-directory">Destination folder</label>
-            <input id="upload-directory" name="directory" value="documents" required>
-            <p class="hint">Example: <code>documents/acme_corp</code>. Existing filenames are not overwritten.</p>
+            <select id="upload-directory" name="directory" required>
+              <option value="documents" selected>documents</option>
+              <option value="__custom__">New/custom folder…</option>
+            </select>
+            <div id="upload-directory-custom-wrap" hidden>
+              <label for="upload-directory-custom">New folder path</label>
+              <input id="upload-directory-custom" type="text" placeholder="documents/company_name">
+            </div>
+            <p class="hint">Choose an existing folder or enter a new path under <code>documents/</code>. Existing filenames are not overwritten.</p>
             <button id="upload-button" type="submit">Upload and index</button>
           </form>
           <div id="upload-message" class="message" role="status" aria-live="polite"></div>
@@ -152,7 +176,7 @@
 
         <section class="card" aria-labelledby="collect-title">
           <h2 id="collect-title">Populate general knowledge</h2>
-          <p class="intro">Collect public references by topic. Preview is enabled by default; saved files go into <code>documents/general_knowledge/&lt;topic&gt;/</code>.</p>
+          <p class="intro">Collect CC0 facts and rights-checked public-domain NASA reports by topic. Preview is enabled by default; saved files go into <code>documents/general_knowledge/&lt;topic&gt;/</code>.</p>
           <form id="collect-form">
             <label for="collect-topics">Topics</label>
             <input id="collect-topics" name="topics" required maxlength="1000" placeholder="stellar evolution, core collapse supernova">
@@ -161,9 +185,8 @@
             <input id="collect-count" name="num_articles" type="number" min="1" max="10" value="3" required>
             <fieldset>
               <legend>Sources</legend>
-              <label class="check-option"><input type="checkbox" name="collect-source" value="wikipedia" checked> Wikipedia API</label>
-              <label class="check-option"><input type="checkbox" name="collect-source" value="github" checked> GitHub README API</label>
-              <label class="check-option"><input type="checkbox" name="collect-source" value="docs" checked> Documentation fallback</label>
+              <label class="check-option"><input type="checkbox" name="collect-source" value="wikidata" checked> Wikidata structured data (CC0)</label>
+              <label class="check-option"><input type="checkbox" name="collect-source" value="nasa_ntrs" checked> NASA Technical Reports Server (rights checked per record)</label>
             </fieldset>
             <label class="check-option"><input id="collect-dry-run" type="checkbox" checked> Preview only (dry-run; do not save files)</label>
             <label class="check-option"><input id="collect-append" type="checkbox"> Add to an existing topic folder</label>
@@ -171,7 +194,7 @@
           </form>
           <div id="collect-message" class="message" role="status" aria-live="polite"></div>
           <ul id="collection-results" class="collection-results" hidden></ul>
-          <p class="hint">Custom HTML/PDF URLs and RSS feeds are available from <code>populate_general_knowledge.py</code> in the terminal. Collection uses public sources and may take a little while.</p>
+          <p class="hint">Unverified web pages, Wikipedia text, and GitHub README content are not collected. NASA documents are saved only when the record provides the required rights evidence.</p>
         </section>
       </div>
     </div>
@@ -200,6 +223,102 @@
       element.className = "message " + (kind || "");
     }
 
+    const CUSTOM_FOLDER_VALUE = "__custom__";
+    const folderControls = [
+      {
+        selectId: "docs-path",
+        customWrapId: "docs-path-custom-wrap",
+        customInputId: "docs-path-custom",
+        defaultValue: "documents/general_knowledge"
+      },
+      {
+        selectId: "upload-directory",
+        customWrapId: "upload-directory-custom-wrap",
+        customInputId: "upload-directory-custom",
+        defaultValue: "documents"
+      }
+    ];
+
+    function selectedFolder(control) {
+      const select = document.getElementById(control.selectId);
+      return select.value === CUSTOM_FOLDER_VALUE
+        ? document.getElementById(control.customInputId).value.trim()
+        : select.value;
+    }
+
+    function updateCustomFolderVisibility(control) {
+      const select = document.getElementById(control.selectId);
+      const customInput = document.getElementById(control.customInputId);
+      const isCustom = select.value === CUSTOM_FOLDER_VALUE;
+      document.getElementById(control.customWrapId).hidden = !isCustom;
+      customInput.required = isCustom;
+    }
+
+    async function refreshFolderOptions(preferredSelections) {
+      const data = await requestJson("/folders");
+      if (!Array.isArray(data.folders) || !data.folders.every(function (folder) {
+        return typeof folder === "string";
+      })) {
+        throw new Error("The server returned an invalid folder list.");
+      }
+      const folders = Array.from(new Set(data.folders));
+      for (const control of folderControls) {
+        const select = document.getElementById(control.selectId);
+        const customInput = document.getElementById(control.customInputId);
+        const preferred = (preferredSelections && preferredSelections[control.selectId])
+          || selectedFolder(control)
+          || control.defaultValue;
+        select.replaceChildren();
+        for (const folder of folders) {
+          const option = document.createElement("option");
+          option.value = folder;
+          option.textContent = folder;
+          select.append(option);
+        }
+        const customOption = document.createElement("option");
+        customOption.value = CUSTOM_FOLDER_VALUE;
+        customOption.textContent = "Custom path…";
+        select.append(customOption);
+
+        if (folders.includes(preferred)) {
+          select.value = preferred;
+          customInput.value = "";
+        } else if (preferred !== control.defaultValue) {
+          select.value = CUSTOM_FOLDER_VALUE;
+          customInput.value = preferred;
+        } else if (folders.includes(control.defaultValue)) {
+          select.value = control.defaultValue;
+          customInput.value = "";
+        } else if (folders.includes("documents")) {
+          select.value = "documents";
+          customInput.value = "";
+        } else {
+          select.value = CUSTOM_FOLDER_VALUE;
+          customInput.value = "";
+        }
+        updateCustomFolderVisibility(control);
+      }
+      document.getElementById("folder-status").textContent =
+        "Loaded " + folders.length + " available folder(s).";
+    }
+
+    function createSafeLink(url, text) {
+      try {
+        const parsedUrl = new URL(url);
+        if (!["http:", "https:"].includes(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password) {
+          return null;
+        }
+        const link = document.createElement("a");
+        link.href = parsedUrl.href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = text;
+        return link;
+      } catch (_) {
+        return null;
+      }
+    }
+
     async function checkHealth() {
       const element = document.getElementById("health");
       try {
@@ -221,21 +340,41 @@
       const button = document.getElementById("query-button");
       const message = document.getElementById("query-message");
       const result = document.getElementById("query-result");
+      const duration = document.getElementById("query-duration");
+      const startedAt = performance.now();
+      let serverElapsedMs = null;
+      const researchEnabled = document.getElementById("allow-external-research").checked;
       button.disabled = true;
       button.textContent = "Searching…";
       result.hidden = true;
-      showMessage(message, "Searching documents and generating an answer…");
+      duration.textContent = "Elapsed time: 0.00 s";
+      const timerId = window.setInterval(function () {
+        duration.textContent =
+          "Elapsed time: " + ((performance.now() - startedAt) / 1000).toFixed(2) + " s";
+      }, 100);
+      showMessage(
+        message,
+        researchEnabled
+          ? "Checking local documents; approved public sources may be searched if the evidence is insufficient…"
+          : "Searching local documents and generating an answer…"
+      );
       try {
         const data = await requestJson("/query", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({
             question: document.getElementById("question").value,
-            docs_path: document.getElementById("docs-path").value,
-            k: Number(document.getElementById("result-count").value)
+            docs_path: selectedFolder(folderControls[0]),
+            k: Number(document.getElementById("result-count").value),
+            allow_external_research: document.getElementById("allow-external-research").checked
           })
         });
+        if (typeof data.elapsed_ms === "number" && Number.isFinite(data.elapsed_ms)) {
+          serverElapsedMs = data.elapsed_ms;
+        }
         document.getElementById("answer").textContent = data.answer || "";
+        document.getElementById("provenance-notice").textContent =
+          data.provenance_notice || "Evidence provenance was not reported.";
         document.getElementById("model").textContent = "Model: " + (data.model_used || "not reported");
         const list = document.getElementById("sources");
         list.replaceChildren();
@@ -252,35 +391,140 @@
           if (typeof source.source_url === "string" && source.source_url) {
             const linkRow = document.createElement("span");
             linkRow.append(document.createTextNode("Web link: "));
-            const link = document.createElement("a");
-            link.textContent = source.source_url;
-            try {
-              const parsedUrl = new URL(source.source_url);
-              if (["http:", "https:"].includes(parsedUrl.protocol) && !parsedUrl.username && !parsedUrl.password) {
-                link.href = parsedUrl.href;
-                link.target = "_blank";
-                link.rel = "noopener noreferrer";
-              }
-            } catch (_) {
-              // Keep malformed metadata visible as text, but never make it a link.
-            }
-            linkRow.append(link);
+            linkRow.append(createSafeLink(source.source_url, source.source_url)
+              || document.createTextNode(source.source_url));
             item.append(linkRow);
           }
 
+          if (source.attribution_text) {
+            const attributionDetails = document.createElement("span");
+            attributionDetails.textContent = "Attribution: " + source.attribution_text;
+            item.append(attributionDetails);
+          }
+          if (source.source_history_url) {
+            const historyRow = document.createElement("span");
+            historyRow.append(document.createTextNode("Contributor/revision history: "));
+            historyRow.append(createSafeLink(source.source_history_url, source.source_history_url)
+              || document.createTextNode(String(source.source_history_url)));
+            item.append(historyRow);
+          }
+          if (source.source_revision_url) {
+            const revisionRow = document.createElement("span");
+            const revisionLabel = source.source_revision_id
+              ? "Retrieved revision " + source.source_revision_id
+              : "Retrieved revision";
+            revisionRow.append(document.createTextNode(revisionLabel + ": "));
+            revisionRow.append(createSafeLink(source.source_revision_url, source.source_revision_url)
+              || document.createTextNode(String(source.source_revision_url)));
+            if (source.source_revision_timestamp) {
+              revisionRow.append(document.createTextNode(" (" + source.source_revision_timestamp + ")"));
+            }
+            item.append(revisionRow);
+          }
+          if (source.content_change_notice) {
+            const changeNotice = document.createElement("span");
+            changeNotice.textContent = source.content_change_notice;
+            item.append(changeNotice);
+          }
+
           const details = document.createElement("span");
-          const page = source.page == null ? "Page not available" : "Page " + source.page;
+          if (Array.isArray(source.authors) && source.authors.length) {
+            const authors = document.createElement("span");
+            authors.textContent = "Authors: " + source.authors.join(", ");
+            item.append(authors);
+          }
+          if (source.source_license) {
+            details.textContent = "Rights: " + source.source_license;
+            if (source.license_url) {
+              const licenseLink = createSafeLink(source.license_url, " (rights details)");
+              if (licenseLink) {
+                details.append(licenseLink);
+              }
+            }
+            if (source.rights_scope) {
+              details.append(document.createTextNode(" · Scope: " + source.rights_scope));
+            }
+            if (Array.isArray(source.references) && source.references.length) {
+              const references = document.createElement("span");
+              references.append(document.createTextNode("Statement references: "));
+              source.references.slice(0, 5).forEach(function (referenceUrl, index) {
+                if (index) {
+                  references.append(document.createTextNode(" · "));
+                }
+                references.append(createSafeLink(referenceUrl, referenceUrl)
+                  || document.createTextNode(String(referenceUrl)));
+              });
+              item.append(references);
+            }
+          }
+          const localDetails = document.createElement("span");
+          const page = source.page == null ? "" : "Page " + source.page;
           const score = Number(source.similarity_score);
-          const similarity = Number.isFinite(score) ? (score * 100).toFixed(1) + "% similarity" : "Score not available";
-          details.textContent = "File: " + (source.file_path || "Unknown file") + " · " + page + " · " + similarity;
-          item.append(details);
+          const similarity = Number.isFinite(score) ? (score * 100).toFixed(1) + "% similarity" : "";
+          const location = source.file_path ? "File: " + source.file_path : "";
+          localDetails.textContent = [location, page, similarity].filter(Boolean).join(" · ");
+          if (details.textContent) {
+            item.append(details);
+          }
+          if (localDetails.textContent) {
+            item.append(localDetails);
+          }
           list.append(item);
         }
+        const candidateSection = document.getElementById("research-candidate-section");
+        const candidateList = document.getElementById("research-candidates");
+        candidateList.replaceChildren();
+        const candidates = Array.isArray(data.research_candidates) ? data.research_candidates : [];
+        for (const candidate of candidates) {
+          const item = document.createElement("li");
+          const title = document.createElement("strong");
+          title.textContent = candidate.article_title || "Untitled work";
+          const origin = document.createElement("span");
+          origin.textContent = "Discovered by " + (candidate.source || "metadata search");
+          item.append(title, origin);
+          if (candidate.source_url) {
+            const linkRow = document.createElement("span");
+            linkRow.append(document.createTextNode("Work link: "));
+            linkRow.append(createSafeLink(candidate.source_url, candidate.source_url)
+              || document.createTextNode(String(candidate.source_url)));
+            item.append(linkRow);
+          }
+          if (Array.isArray(candidate.authors) && candidate.authors.length) {
+            const authors = document.createElement("span");
+            authors.textContent = "Authors: " + candidate.authors.join(", ");
+            item.append(authors);
+          }
+          const license = document.createElement("span");
+          license.textContent = "Work license reported by OpenAlex: " + (candidate.work_license || "unknown");
+          item.append(license);
+          candidateList.append(item);
+        }
+        candidateSection.hidden = candidates.length === 0;
         result.hidden = false;
-        showMessage(message, "Answer ready.", "success");
+        const warnings = Array.isArray(data.research_warnings) ? data.research_warnings : [];
+        const hasMetadataCandidates = candidates.length > 0;
+        const noExternalResults = data.external_research_attempted
+          && !data.external_research_used
+          && !hasMetadataCandidates;
+        const metadataOnlyNotice = data.external_research_attempted
+          && !data.external_research_used
+          && hasMetadataCandidates
+          ? " Bibliographic metadata was found, but linked work text was not used."
+          : "";
+        showMessage(
+          message,
+          "Answer ready." + metadataOnlyNotice
+            + (warnings.length ? " Research notices: " + warnings.join(" ") : ""),
+          warnings.length || noExternalResults ? "error" : "success"
+        );
       } catch (error) {
         showMessage(message, error.message, "error");
       } finally {
+        window.clearInterval(timerId);
+        const elapsedMs = serverElapsedMs === null
+          ? performance.now() - startedAt
+          : serverElapsedMs;
+        duration.textContent = "Elapsed time: " + (elapsedMs / 1000).toFixed(2) + " s";
         button.disabled = false;
         button.textContent = "Ask the knowledge base";
       }
@@ -299,12 +543,18 @@
       for (const file of files) {
         form.append("file", file);
       }
-      form.append("directory", document.getElementById("upload-directory").value);
+      const destination = selectedFolder(folderControls[1]);
+      if (!destination) {
+        showMessage(message, "Choose or enter a destination folder.", "error");
+        return;
+      }
+      form.append("directory", destination);
       button.disabled = true;
       button.textContent = "Uploading and indexing…";
       showMessage(message, "Uploading files and rebuilding the index…");
       try {
         const data = await requestJson("/upload", {method: "POST", body: form});
+        await refreshFolderOptions({"upload-directory": destination});
         const names = Array.isArray(data.uploaded_files) ? data.uploaded_files.join(", ") : "";
         showMessage(
           message,
@@ -381,6 +631,9 @@
           action + " " + data.total_documents + " document(s) across " + data.results.length + " topic(s).",
           data.errors && data.errors.length ? "error" : "success"
         );
+        if (!data.dry_run) {
+          await refreshFolderOptions();
+        }
       } catch (error) {
         showMessage(message, error.message, "error");
       } finally {
@@ -398,6 +651,15 @@
     });
 
     checkHealth();
+    refreshFolderOptions().catch(function (error) {
+      document.getElementById("folder-status").textContent =
+        "Could not load folders: " + error.message + " You can still enter a custom path.";
+    });
+    for (const control of folderControls) {
+      document.getElementById(control.selectId).addEventListener("change", function () {
+        updateCustomFolderVisibility(control);
+      });
+    }
   </script>
 </body>
 </html>

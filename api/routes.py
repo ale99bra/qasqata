@@ -1,7 +1,9 @@
 """Query, upload, and backend health endpoints."""
 
+import logging
 import os
 from pathlib import Path
+import time
 from typing import Any, Dict, List, Literal, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -10,6 +12,10 @@ from pydantic import BaseModel, Field
 
 from src.config import get_llm
 from src.document_parser import parse_document
+from src.knowledge_sources import (
+    is_policy_eligible_general_knowledge,
+    wikipedia_attribution_metadata,
+)
 from src.rag_pipeline import RagPipeline
 from populate_general_knowledge import Fetcher, collect_topic, slugify
 
@@ -19,19 +25,21 @@ DOCUMENTS_ROOT = PROJECT_ROOT / "documents"
 SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".md", ".docx", ".rtf"}
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 _pipeline_cache: Dict[Path, Tuple[Tuple[Tuple[str, int, int], ...], RagPipeline]] = {}
+LOG = logging.getLogger(__name__)
 
 
 class QueryRequest(BaseModel):
     question: str = Field(min_length=1)
     docs_path: str = "documents"
     k: int = Field(default=5, ge=1, le=20)
+    allow_external_research: bool = False
 
 
 class CollectionRequest(BaseModel):
     topics: List[str] = Field(min_length=1, max_length=10)
     num_articles: int = Field(default=3, ge=1, le=10)
-    sources: List[Literal["wikipedia", "github", "docs"]] = Field(
-        default_factory=lambda: ["wikipedia", "github", "docs"],
+    sources: List[Literal["wikidata", "nasa_ntrs"]] = Field(
+        default_factory=lambda: ["wikidata", "nasa_ntrs"],
         min_length=1,
     )
     dry_run: bool = True
@@ -78,12 +86,45 @@ def _load_pipeline(directory: Path, force_reload: bool = False) -> RagPipeline:
         return cached[1]
 
     documents: List[Dict[str, Any]] = []
+    source_warnings = []
     for file_path in directory.rglob("*"):
         if not file_path.is_file() or file_path.suffix.lower() not in SUPPORTED_EXTENSIONS:
             continue
 
         parsed = parse_document(str(file_path))
         metadata = dict(parsed.metadata)
+        try:
+            file_path.resolve().relative_to(
+                (DOCUMENTS_ROOT / "general_knowledge").resolve()
+            )
+            is_general_knowledge_file = True
+        except ValueError:
+            is_general_knowledge_file = False
+        if (
+            is_general_knowledge_file
+            and metadata.get("source")
+            and not is_policy_eligible_general_knowledge(metadata)
+        ):
+            warning = (
+                f"Skipped {file_path.relative_to(PROJECT_ROOT).as_posix()}: "
+                "source rights or attribution are missing or outside the configured policy."
+            )
+            source_warnings.append(warning)
+            LOG.warning("%s", warning)
+            continue
+        if (
+            is_general_knowledge_file
+            and metadata.get("source") == "Wikipedia API"
+            and is_policy_eligible_general_knowledge(metadata)
+        ):
+            article_title = metadata.get("article_title") or file_path.stem
+            metadata.update(wikipedia_attribution_metadata(str(article_title)))
+            metadata["source"] = "Wikipedia"
+            metadata["content_change_notice"] = (
+                "Legacy local copy; its exact Wikipedia revision was not recorded. "
+                "See article history for revision details. The generated answer "
+                "may summarize or adapt the text."
+            )
         page_texts = metadata.pop("page_texts", None)
         metadata["file_path"] = file_path.relative_to(PROJECT_ROOT).as_posix()
 
@@ -99,6 +140,7 @@ def _load_pipeline(directory: Path, force_reload: bool = False) -> RagPipeline:
 
     pipeline = RagPipeline()
     pipeline.add_documents(documents, replace_existing=True)
+    pipeline.source_warnings = source_warnings
     _pipeline_cache[directory] = (signature, pipeline)
     return pipeline
 
@@ -107,6 +149,106 @@ def _selected_model_name(provider: str) -> str:
     if provider == "openai":
         return os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     return os.getenv("OLLAMA_DEFAULT_MODEL", "llama3.1")
+
+
+def _provenance_notice(result: Dict[str, Any]) -> str:
+    """Describe which evidence was fetched and the limits of local-file rights checks."""
+    local_sources = result.get("context_chunks", [])
+    external_sources = result.get("research_sources", [])
+    candidates = result.get("research_candidates", [])
+    research_attempted = bool(result.get("research_attempted"))
+    retrieval_metadata = result.get("retrieval_metadata", {})
+    had_retrieval = bool(
+        isinstance(retrieval_metadata, dict)
+        and retrieval_metadata.get("num_retrieved_chunks", 0)
+    )
+
+    if external_sources:
+        if local_sources:
+            evidence_notice = (
+                "This answer uses retrieved local documents and approved external "
+                "source text shown in its references."
+            )
+        elif had_retrieval:
+            evidence_notice = (
+                "No local passages met the relevance threshold. This answer uses "
+                "approved external source text shown in its references."
+            )
+        else:
+            evidence_notice = (
+                "This answer uses approved external source text shown in its references."
+            )
+    elif candidates:
+        if local_sources:
+            evidence_notice = (
+                "The answer is grounded in retrieved local documents. External "
+                "bibliographic metadata was fetched as a research lead; it was "
+                "not used as answer evidence, and linked work text was not fetched."
+            )
+        else:
+            local_status = (
+                "No local passages met the relevance threshold"
+                if had_retrieval
+                else "No local passages were retrieved"
+            )
+            evidence_notice = (
+                "No external source text was used. "
+                f"{local_status}. External bibliographic metadata was fetched "
+                "as a research lead, but was not used as answer evidence; the "
+                "model may use its general knowledge. Linked work text was not fetched."
+            )
+    elif research_attempted:
+        if local_sources:
+            evidence_notice = (
+                "External research was attempted, but no approved external source "
+                "text was used. The answer uses retrieved local documents."
+            )
+        else:
+            local_status = (
+                "no local passages met the relevance threshold"
+                if had_retrieval
+                else "no local passages were retrieved"
+            )
+            evidence_notice = (
+                "External research was attempted, but no approved external source "
+                f"text was used and {local_status}. The model may use its "
+                "general knowledge."
+            )
+    elif local_sources:
+        evidence_notice = (
+            "No external sources were searched or fetched for this query. The "
+            "answer is grounded in retrieved local documents."
+        )
+    else:
+        local_status = (
+            "No relevant local passages were found"
+            if had_retrieval
+            else "No local passages were retrieved"
+        )
+        evidence_notice = (
+            "No external sources were searched or fetched for this query. "
+            f"{local_status}, so the model may use its general knowledge."
+        )
+
+    wikipedia_used = any(
+        item.get("metadata", {}).get("source") in {"Wikipedia", "Wikipedia API"}
+        for item in list(local_sources) + list(external_sources)
+        if isinstance(item, dict) and isinstance(item.get("metadata"), dict)
+    )
+    if wikipedia_used:
+        evidence_notice += (
+            " Wikipedia text is attributed under its default CC BY-SA 4.0 license; "
+            "check page-specific notices. The system does not claim ownership of "
+            "it. Third-party exceptions may apply, and "
+            "the AI-generated answer may summarize or adapt it, so share-alike "
+            "terms may apply."
+        )
+
+    return (
+        evidence_notice
+        + " The system does not verify ownership or grant rights to local files; "
+        "ensure you have permission to use them."
+    )
 
 
 @router.get("/health")
@@ -137,16 +279,40 @@ def health() -> Dict[str, Any]:
         ) from exc
 
 
+@router.get("/folders")
+def list_document_folders() -> Dict[str, List[str]]:
+    root = DOCUMENTS_ROOT.resolve()
+    folders = {"documents"}
+    if root.is_dir():
+        for directory in root.rglob("*"):
+            if not directory.is_dir() or directory.is_symlink():
+                continue
+            try:
+                relative_directory = directory.resolve().relative_to(root)
+            except ValueError:
+                continue
+            folders.add((Path("documents") / relative_directory).as_posix())
+    return {"folders": sorted(folders)}
+
+
 @router.post("/query")
 def query(request: QueryRequest) -> Dict[str, Any]:
     question = request.question.strip()
     if not question:
         raise HTTPException(status_code=422, detail="question must not be blank")
+    started_at = time.perf_counter()
     directory = _resolve_docs_path(request.docs_path)
 
     try:
         pipeline = _load_pipeline(directory)
-        result = pipeline.process_query(question, k=request.k)
+        if request.allow_external_research:
+            result = pipeline.process_query(
+                question,
+                k=request.k,
+                allow_external_research=True,
+            )
+        else:
+            result = pipeline.process_query(question, k=request.k)
     except (ConnectionError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except (FileNotFoundError, PermissionError, RuntimeError) as exc:
@@ -171,9 +337,21 @@ def query(request: QueryRequest) -> Dict[str, Any]:
                 "source",
                 "article_title",
                 "source_url",
+                "source_license",
+                "license_url",
+                "rights_scope",
+                "rights_evidence",
+                "references",
+                "authors",
                 "topic",
                 "date_collected",
                 "collection_method",
+                "attribution_text",
+                "source_history_url",
+                "source_revision_url",
+                "source_revision_id",
+                "source_revision_timestamp",
+                "content_change_notice",
             )
             if metadata.get(field) not in (None, "")
         }
@@ -183,11 +361,34 @@ def query(request: QueryRequest) -> Dict[str, Any]:
             "page": page,
             "similarity_score": max(0.0, min(1.0, 1.0 - distance / 2.0)),
         })
+    for research_source in result.get("research_sources", []):
+        metadata = research_source.get("metadata", {})
+        source_url = metadata.get("source_url")
+        if not source_url:
+            continue
+        key = ("research", metadata.get("source_id") or source_url)
+        if key in seen_sources:
+            continue
+        seen_sources.add(key)
+        sources.append({
+            "reference_type": "external_research",
+            **metadata,
+            "page": None,
+            "similarity_score": None,
+        })
 
+    research_warnings = list(result.get("research_warnings", []))
+    research_warnings.extend(getattr(pipeline, "source_warnings", []))
     return {
         "answer": result["response"],
+        "provenance_notice": _provenance_notice(result),
+        "elapsed_ms": round((time.perf_counter() - started_at) * 1000),
         "sources": sources,
+        "research_candidates": result.get("research_candidates", []),
         "model_used": result.get("model_used"),
+        "external_research_attempted": bool(result.get("research_attempted")),
+        "external_research_used": bool(result.get("research_sources")),
+        "research_warnings": research_warnings,
     }
 
 
