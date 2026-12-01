@@ -168,8 +168,18 @@ def test_process_query_uses_model_knowledge_only_after_explicit_opt_in(monkeypat
         "without retrieved or verified sources"
         in captured["messages"][0]["content"]
     )
-    assert "explicitly allowed an answer" in captured["messages"][1]["content"]
-    assert "only if this is a stable, straightforward fact" in captured["messages"][1]["content"]
+    assert (
+        "If the question is ambiguous or has a typo"
+        in captured["messages"][1]["content"]
+    )
+    assert (
+        "Do not guess or invent sources"
+        in captured["messages"][1]["content"]
+    )
+    assert (
+        "Answer only stable facts you can provide reliably"
+        in captured["messages"][0]["content"]
+    )
     assert "What is 2 + 2?" in captured["messages"][1]["content"]
 
 

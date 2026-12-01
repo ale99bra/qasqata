@@ -313,6 +313,7 @@ def query(request: QueryRequest) -> Dict[str, Any]:
     directory = _resolve_docs_path(request.docs_path)
 
     try:
+        health()
         pipeline = _load_pipeline(directory)
         query_options = {}
         if request.allow_external_research:

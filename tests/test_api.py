@@ -55,6 +55,8 @@ def test_homepage_serves_lightweight_ui():
     assert "linked work text was not fetched or used as answer evidence" in response.text
     assert 'addEventListener("change"' in response.text
     assert "one short query-rewrite call" in response.text
+    assert "Query failed: " in response.text
+    assert "typeof detail.error === \"string\"" in response.text
     assert "additional API charge" in response.text
     assert 'id="collect-dry-run" type="checkbox" checked' in response.text
 
@@ -122,6 +124,7 @@ def test_query_returns_cited_sources(monkeypatch, tmp_path):
 
     monkeypatch.setattr(routes, "_resolve_docs_path", lambda _: tmp_path)
     monkeypatch.setattr(routes, "_load_pipeline", lambda _: FakePipeline())
+    monkeypatch.setattr(routes, "health", lambda: {"status": "healthy"})
 
     response = client.post("/query", json={"question": "Where is the company based?"})
 
@@ -214,6 +217,7 @@ def test_query_can_request_ephemeral_public_research(monkeypatch, tmp_path):
 
     monkeypatch.setattr(routes, "_resolve_docs_path", lambda _: tmp_path)
     monkeypatch.setattr(routes, "_load_pipeline", lambda _: FakePipeline())
+    monkeypatch.setattr(routes, "health", lambda: {"status": "healthy"})
 
     response = client.post(
         "/query",
@@ -263,6 +267,28 @@ def test_query_can_request_ephemeral_public_research(monkeypatch, tmp_path):
     }]
 
 
+def test_query_fails_fast_when_model_is_unavailable(monkeypatch, tmp_path):
+    def pipeline_must_not_load(_directory):
+        pytest.fail("document indexing should not begin when the model is offline")
+
+    monkeypatch.setattr(routes, "_resolve_docs_path", lambda _: tmp_path)
+    monkeypatch.setattr(
+        routes,
+        "get_llm",
+        lambda **_kwargs: (_ for _ in ()).throw(
+            ConnectionError("Failed to connect to Ollama")
+        ),
+    )
+    monkeypatch.setattr(routes, "_load_pipeline", pipeline_must_not_load)
+
+    response = client.post("/query", json={"question": "A test query"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["status"] == "unhealthy"
+    assert response.json()["detail"]["provider"] == "ollama"
+    assert "Failed to connect to Ollama" in response.json()["detail"]["error"]
+
+
 def test_query_can_explicitly_allow_model_knowledge_fallback(monkeypatch, tmp_path):
     calls = []
 
@@ -286,6 +312,7 @@ def test_query_can_explicitly_allow_model_knowledge_fallback(monkeypatch, tmp_pa
 
     monkeypatch.setattr(routes, "_resolve_docs_path", lambda _: tmp_path)
     monkeypatch.setattr(routes, "_load_pipeline", lambda _: FakePipeline())
+    monkeypatch.setattr(routes, "health", lambda: {"status": "healthy"})
 
     response = client.post(
         "/query",

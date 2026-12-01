@@ -507,7 +507,13 @@
       }
       if (!response.ok) {
         const detail = data.detail;
-        throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail || "Request failed."));
+        const detailMessage = detail && typeof detail === "object"
+          && typeof detail.error === "string"
+          ? detail.error
+          : typeof detail === "string"
+            ? detail
+            : JSON.stringify(detail || "Request failed.");
+        throw new Error(detailMessage);
       }
       return data;
     }
@@ -825,7 +831,7 @@
           warnings.length || noExternalResults ? "error" : "success"
         );
       } catch (error) {
-        showMessage(message, error.message, "error");
+        showMessage(message, "Query failed: " + error.message, "error");
       } finally {
         window.clearInterval(timerId);
         const elapsedMs = serverElapsedMs === null
