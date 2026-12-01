@@ -6,17 +6,14 @@ Quick start (from the project root):
     python populate_general_knowledge.py --topics astronomy,physics --dry-run
 
 The default output is documents/general_knowledge/<topic-slug>/. Sources include
-CC0 structured facts from Wikidata and NASA NTRS documents whose records pass a
-strict U.S.-government/public-domain rights gate. Other sources, arbitrary URLs,
-and items with unknown rights are not saved by this collector. Existing topic
-folders are skipped unless --append is specified. --dry-run previews results
-but never writes files.
+CC0 structured facts from Wikidata, optionally selected Wikipedia text under
+CC BY-SA 4.0 with revision attribution. Arbitrary URLs and items with unknown
+rights are not saved. Existing topic folders are skipped unless --append is
+specified. --dry-run previews results but never writes files.
 
 Use this utility only for general public reference topics; do not collect
 personal or sensitive information. Saved documents retain source attribution
-and rights metadata and are truncated at the 50,000-character limit. NASA's
-public-domain determination is limited to the United States; it is not legal
-advice or a guarantee of zero risk in every jurisdiction.
+and rights metadata and are truncated at the 50,000-character limit.
 """
 
 from __future__ import annotations
@@ -32,9 +29,9 @@ from pathlib import Path
 import re
 import tempfile
 import time
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode, urljoin, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
@@ -42,7 +39,7 @@ import xml.etree.ElementTree as ET
 from src.document_parser import parse_document
 from src.knowledge_sources import (
     is_policy_eligible_general_knowledge,
-    search_nasa_ntrs,
+    search_wikipedia,
     search_wikidata,
 )
 
@@ -70,6 +67,12 @@ class Article:
         rights_scope: Optional[str] = None,
         rights_evidence: Optional[str] = None,
         references: Optional[List[str]] = None,
+        source_revision_id: Optional[int] = None,
+        source_revision_url: Optional[str] = None,
+        source_revision_timestamp: Optional[str] = None,
+        source_history_url: Optional[str] = None,
+        attribution_text: Optional[str] = None,
+        content_change_notice: Optional[str] = None,
     ):
         self.title = title.strip() or "Untitled"
         self.source = source
@@ -81,6 +84,12 @@ class Article:
         self.rights_scope = rights_scope
         self.rights_evidence = rights_evidence
         self.references = references or []
+        self.source_revision_id = source_revision_id
+        self.source_revision_url = source_revision_url
+        self.source_revision_timestamp = source_revision_timestamp
+        self.source_history_url = source_history_url
+        self.attribution_text = attribution_text
+        self.content_change_notice = content_change_notice
 
 
 class MarkdownHTMLParser(HTMLParser):
@@ -255,34 +264,28 @@ def read_config(path: Optional[Path]) -> Dict[str, List[str]]:
 
 
 def fetch_wikipedia(topic: str, fetcher: Fetcher, limit: int) -> List[Article]:
-    """Search Wikipedia's public API and fetch plaintext article extracts."""
-    query = urlencode({
-        "action": "query", "list": "search", "srsearch": topic,
-        "srlimit": min(limit, 10), "format": "json",
-    })
-    data = json.loads(fetcher.get(f"https://en.wikipedia.org/w/api.php?{query}", "application/json"))
-    results = data.get("query", {}).get("search", [])
-    articles = []
-    for result in results:
-        title = result.get("title", "")
-        params = urlencode({
-            "action": "query", "prop": "extracts|info", "explaintext": 1,
-            "inprop": "url", "titles": title, "format": "json",
-        })
-        detail = json.loads(fetcher.get(
-            f"https://en.wikipedia.org/w/api.php?{params}", "application/json"
-        ))
-        for page in detail.get("query", {}).get("pages", {}).values():
-            extract = page.get("extract", "").strip()
-            if extract:
-                articles.append(Article(
-                    page.get("title", title), "Wikipedia API",
-                    page.get("fullurl", "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"))),
-                    "api_fetch", extract,
-                ))
-                if len(articles) >= limit:
-                    return articles
-    return articles
+    """Collect Wikipedia text with revision and license attribution metadata."""
+    records = search_wikipedia(topic, fetcher, limit=limit)
+    return [
+        Article(
+            record["metadata"]["article_title"],
+            record["metadata"]["source"],
+            record["metadata"]["source_url"],
+            record["metadata"]["collection_method"],
+            record["content"],
+            source_license=record["metadata"]["source_license"],
+            license_url=record["metadata"]["license_url"],
+            source_revision_id=record["metadata"].get("source_revision_id"),
+            source_revision_url=record["metadata"].get("source_revision_url"),
+            source_revision_timestamp=record["metadata"].get(
+                "source_revision_timestamp"
+            ),
+            source_history_url=record["metadata"].get("source_history_url"),
+            attribution_text=record["metadata"].get("attribution_text"),
+            content_change_notice=record["metadata"].get("content_change_notice"),
+        )
+        for record in records
+    ]
 
 
 def fetch_wikidata(topic: str, fetcher: Fetcher, limit: int) -> List[Article]:
@@ -299,34 +302,6 @@ def fetch_wikidata(topic: str, fetcher: Fetcher, limit: int) -> List[Article]:
             license_url=record["metadata"]["license_url"],
             rights_scope=record["metadata"]["rights_scope"],
             references=record["metadata"].get("references", []),
-        )
-        for record in records
-    ]
-
-
-def fetch_nasa_ntrs(
-    topic: str,
-    fetcher: Fetcher,
-    limit: int,
-    warnings: Optional[List[str]] = None,
-) -> List[Article]:
-    """Collect only NASA NTRS documents passing the explicit rights gate."""
-    records, source_warnings = search_nasa_ntrs(topic, fetcher, limit=limit)
-    if warnings is not None:
-        warnings.extend(source_warnings)
-    for warning in source_warnings:
-        LOG.warning("%s", warning)
-    return [
-        Article(
-            record["metadata"]["article_title"],
-            record["metadata"]["source"],
-            record["metadata"]["source_url"],
-            record["metadata"]["collection_method"],
-            record["content"],
-            source_license=record["metadata"]["source_license"],
-            license_url=record["metadata"]["license_url"],
-            rights_scope=record["metadata"]["rights_scope"],
-            rights_evidence=record["metadata"]["rights_evidence"],
         )
         for record in records
     ]
@@ -450,7 +425,7 @@ def collect_topic(
     fetcher: Fetcher,
     errors: Optional[List[str]] = None,
 ) -> int:
-    """Try enabled collectors in order and save up to the requested topic count."""
+    """Collect a balanced mix from enabled sources up to the topic count."""
     folder = output_dir / slugify(topic)
     existing = sorted(folder.glob("*.md")) if folder.is_dir() else []
     eligible_existing = []
@@ -473,56 +448,88 @@ def collect_topic(
     seen_urls: Set[str] = set()
     collected: List[Article] = []
 
-    def add(items: Iterable[Article]) -> None:
-        for item in items:
-            metadata = {
-                "source": item.source,
-                "collection_method": item.method,
-                "source_license": item.source_license,
-                "license_url": item.license_url,
-                "rights_scope": item.rights_scope,
-                "rights_evidence": item.rights_evidence,
-            }
-            if not is_policy_eligible_general_knowledge(metadata):
-                report_error(
-                    item.source,
-                    ValueError("Item did not pass the required public-domain/CC0 rights check."),
-                )
-                continue
-            if item.url not in seen_urls and item.content:
-                seen_urls.add(item.url)
-                collected.append(item)
-                if len(collected) >= remaining:
-                    break
-
     def report_error(source: str, exc: Exception) -> None:
         message = f"{source} source failed for {topic!r}: {exc}"
         LOG.warning("%s", message)
         if errors is not None:
             errors.append(message)
 
-    # This modular design allows easy integration of new sources.
-    # Flexible multi-source architecture demonstrates software engineering thoughtfulness.
-    for source in sources:
-        if len(collected) >= remaining:
-            break
-        if source not in {"wikidata", "nasa_ntrs"}:
+    allowed_sources = {"wikidata", "wikipedia"}
+    selected_sources = list(dict.fromkeys(sources))
+    articles_by_source: Dict[str, List[Article]] = {}
+    for source in selected_sources:
+        if source not in allowed_sources:
             report_error(
                 source,
                 ValueError(
-                    "This collector only saves sources with verified public-domain "
-                    "or CC0 rights: choose wikidata or nasa_ntrs."
+                    "This collector only saves sources with an approved license "
+                    "and required attribution: choose wikidata or wikipedia."
                 ),
             )
-            continue
+    selected_sources = [
+        source for source in selected_sources if source in allowed_sources
+    ]
+
+    for source in selected_sources:
+        if remaining == 0:
+            break
         try:
-            need = remaining - len(collected)
             if source == "wikidata":
-                add(fetch_wikidata(topic, fetcher, need))
-            elif source == "nasa_ntrs":
-                add(fetch_nasa_ntrs(topic, fetcher, need, warnings=errors))
+                items = fetch_wikidata(topic, fetcher, remaining)
+            else:
+                items = fetch_wikipedia(topic, fetcher, remaining)
+            eligible_items = []
+            for item in items:
+                metadata = {
+                    "source": item.source,
+                    "article_title": item.title,
+                    "source_url": item.url,
+                    "collection_method": item.method,
+                    "source_license": item.source_license,
+                    "license_url": item.license_url,
+                    "rights_scope": item.rights_scope,
+                    "rights_evidence": item.rights_evidence,
+                    "source_revision_id": item.source_revision_id,
+                    "source_revision_url": item.source_revision_url,
+                    "source_history_url": item.source_history_url,
+                    "attribution_text": item.attribution_text,
+                    "content_change_notice": item.content_change_notice,
+                }
+                if not is_policy_eligible_general_knowledge(metadata):
+                    report_error(
+                        item.source,
+                        ValueError(
+                            "Item did not pass the configured license and attribution policy."
+                        ),
+                    )
+                    continue
+                if item.url and item.content:
+                    eligible_items.append(item)
+            articles_by_source[source] = eligible_items
         except Exception as exc:
             report_error(source, exc)
+
+    # Interleave source results so an early source cannot consume the whole limit.
+    source_positions = {source: 0 for source in selected_sources}
+    while len(collected) < remaining:
+        added_this_round = False
+        for source in selected_sources:
+            items = articles_by_source.get(source, [])
+            position = source_positions[source]
+            while position < len(items) and items[position].url in seen_urls:
+                position += 1
+            source_positions[source] = position
+            if position >= len(items):
+                continue
+            item = items[position]
+            source_positions[source] += 1
+            seen_urls.add(item.url)
+            collected.append(item)
+            added_this_round = True
+            if len(collected) >= remaining:
+                break
+        if not added_this_round:
+            break
 
     if not collected:
         LOG.warning("No documents collected for %r.", topic)
@@ -571,6 +578,19 @@ def collect_topic(
             metadata_lines.append(
                 f"references: {json.dumps(article.references, ensure_ascii=False)}"
             )
+        for field in (
+            "source_revision_id",
+            "source_revision_url",
+            "source_revision_timestamp",
+            "source_history_url",
+            "attribution_text",
+            "content_change_notice",
+        ):
+            value = getattr(article, field)
+            if value is not None:
+                metadata_lines.append(
+                    f"{field}: {json.dumps(value, ensure_ascii=False)}"
+                )
         document = (
             "---\n" + "\n".join(metadata_lines) + "\n---\n\n"
             f"# {article.title}\n\n{content}\n"
@@ -609,7 +629,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         description="Collect attributed public documents into a RAG knowledge base.",
         epilog=(
             "Example: python populate_general_knowledge.py --topic 'stellar evolution' "
-            "--num-articles 2 --sources wikidata,nasa_ntrs"
+            "--num-articles 2 --sources wikidata,wikipedia"
         ),
     )
     parser.add_argument("--topic", action="append", help="Topic to collect (repeatable).")
@@ -617,8 +637,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--num-articles", type=int, default=3, help="Maximum documents per topic (default: 3).")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR, help="Root output directory.")
     parser.add_argument(
-        "--sources", default="wikidata,nasa_ntrs",
-        help="Rights-filtered collectors: wikidata,nasa_ntrs (default: both).",
+        "--sources", default="wikidata",
+        help="Collectors: wikidata,wikipedia (default: wikidata).",
     )
     parser.add_argument("--dry-run", action="store_true", help="Fetch and preview without writing files.")
     parser.add_argument("--append", action="store_true", help="Add documents even when the topic folder is populated.")
@@ -632,7 +652,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         parser.error("provide at least one --topic or --topics value")
     if args.num_articles < 1:
         parser.error("--num-articles must be at least 1")
-    allowed_sources = {"wikidata", "nasa_ntrs"}
+    allowed_sources = {"wikidata", "wikipedia"}
     args.sources_list = [item.strip().lower() for item in args.sources.split(",") if item.strip()]
     if not args.sources_list:
         parser.error("--sources must name at least one collector")
@@ -657,7 +677,7 @@ def collect_documents(argv: Optional[Sequence[str]] = None) -> Dict[str, Any]:
             results[topic] = collect_topic(
                 topic, args.output_dir, args.num_articles, args.sources_list,
                 [], [], [],
-                args.dry_run, args.append, fetcher,
+                args.dry_run, args.append, fetcher, errors=errors,
             )
         except Exception as exc:
             LOG.error("Could not collect topic %r: %s", topic, exc)
@@ -669,7 +689,11 @@ def collect_documents(argv: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     return {"topics": results, "total_documents": total, "errors": errors}
 
 
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run the collector and return a nonzero status for source failures."""
+    result = collect_documents(argv)
+    return 1 if result["errors"] else 0
+
+
 if __name__ == "__main__":
-    result = collect_documents()
-    if result["errors"]:
-        raise SystemExit(1)
+    raise SystemExit(main())

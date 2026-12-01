@@ -6,7 +6,7 @@ import pytest
 
 import src.config as config
 from src.embedding_store import EmbeddingStore
-from src.rag_pipeline import RagPipeline
+from src.rag_pipeline import RagPipeline, format_answer_with_sources
 
 
 def test_embedding_store_retrieves_chunk_and_document_metadata(monkeypatch):
@@ -127,6 +127,52 @@ def test_generation_without_sources_abstains_without_calling_the_llm(monkeypatch
     assert result["model_used"] is None
 
 
+def test_process_query_uses_model_knowledge_only_after_explicit_opt_in(monkeypatch):
+    captured = {}
+
+    class FakeClient:
+        def chat(self, *, think=None, **kwargs):
+            captured.update(kwargs)
+            captured["think"] = think
+            return SimpleNamespace(
+                message=SimpleNamespace(content="The result is 4.")
+            )
+
+    monkeypatch.setattr(
+        config,
+        "get_llm",
+        lambda: {
+            "client": FakeClient(),
+            "model": "llama3.1",
+            "provider": "ollama",
+        },
+    )
+    monkeypatch.setattr(RagPipeline, "retrieve", lambda *_args, **_kwargs: [])
+
+    result = RagPipeline().process_query(
+        "What is 2 + 2?",
+        allow_model_knowledge=True,
+    )
+
+    assert result["model_knowledge_used"] is True
+    assert result["citations"] == []
+    assert result["context_chunks"] == []
+    assert result["response"].startswith(
+        "Model-only answer (not source-verified):"
+    )
+    assert (
+        "explicitly enabled model-knowledge answers"
+        in captured["messages"][0]["content"]
+    )
+    assert (
+        "without retrieved or verified sources"
+        in captured["messages"][0]["content"]
+    )
+    assert "explicitly allowed an answer" in captured["messages"][1]["content"]
+    assert "only if this is a stable, straightforward fact" in captured["messages"][1]["content"]
+    assert "What is 2 + 2?" in captured["messages"][1]["content"]
+
+
 def test_generation_without_citable_evidence_abstains_without_calling_the_llm(monkeypatch):
     monkeypatch.setattr(
         config,
@@ -150,6 +196,89 @@ def test_generation_without_citable_evidence_abstains_without_calling_the_llm(mo
     assert result["model_used"] is None
 
 
+def test_generation_keeps_answer_clean_and_terminal_formatter_adds_citation(monkeypatch):
+    class FakeClient:
+        def chat(self, **_kwargs):
+            return SimpleNamespace(
+                message=SimpleNamespace(content="The headquarters are in Paris.")
+            )
+
+    monkeypatch.setattr(
+        config,
+        "get_llm",
+        lambda: {
+            "client": FakeClient(),
+            "model": "llama3.1",
+            "provider": "ollama",
+        },
+    )
+
+    result = RagPipeline().generate_response(
+        "Where are the headquarters?",
+        [
+            {
+                "content": "The headquarters are in Paris.",
+                "metadata": {"file_path": "company.pdf", "page": 2},
+            },
+            {
+                "content": "The company's office is in Paris.",
+                "metadata": {"file_path": "company.pdf", "page": 2},
+            },
+        ],
+    )
+
+    assert "The headquarters are in Paris." in result["response"]
+    assert result["citations"] == ["(company.pdf:page 2)"]
+    assert result["context_chunks_used"] == 1
+    assert format_answer_with_sources(result["response"], result["citations"]) == (
+        "The headquarters are in Paris.\n\nSources:\n- (company.pdf:page 2)"
+    )
+
+
+def test_terminal_wikipedia_citation_includes_license_and_revision_links(monkeypatch):
+    class FakeClient:
+        def chat(self, **_kwargs):
+            return SimpleNamespace(
+                message=SimpleNamespace(content="The article provides the answer.")
+            )
+
+    monkeypatch.setattr(
+        config,
+        "get_llm",
+        lambda: {
+            "client": FakeClient(),
+            "model": "llama3.1",
+            "provider": "ollama",
+        },
+    )
+
+    result = RagPipeline().generate_response(
+        "What does the article say?",
+        [{
+            "content": "Relevant article text.",
+            "metadata": {
+                "article_title": "Example article",
+                "source": "Wikipedia",
+                "source_url": "https://en.wikipedia.org/wiki/Example_article",
+                "source_license": "CC BY-SA 4.0",
+                "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+                "source_revision_url": (
+                    "https://en.wikipedia.org/w/index.php?oldid=123"
+                ),
+            },
+        }],
+    )
+
+    citation = result["citations"][0]
+    assert "https://en.wikipedia.org/wiki/Example_article" in citation
+    assert (
+        "[license: CC BY-SA 4.0; "
+        "https://creativecommons.org/licenses/by-sa/4.0/]"
+    ) in citation
+    assert "contributor/revision history: " in citation
+    assert "https://en.wikipedia.org/w/index.php?oldid=123" in citation
+
+
 def test_external_research_runs_only_when_model_requests_it(monkeypatch):
     chat_calls = []
     search_calls = []
@@ -163,7 +292,11 @@ def test_external_research_runs_only_when_model_requests_it(monkeypatch):
                     "search_query": "stellar evolution",
                 })
             else:
-                content = "Stellar evolution changes over time (Wikidata Q123)."
+                content = (
+                    "Stellar evolution changes over time "
+                    "(Stellar evolution — Wikidata structured data; "
+                    "https://www.wikidata.org/wiki/Q123) [license: CC0-1.0]."
+                )
             return SimpleNamespace(message=SimpleNamespace(content=content))
 
     monkeypatch.setattr(
@@ -217,9 +350,84 @@ def test_external_research_runs_only_when_model_requests_it(monkeypatch):
     assert len(chat_calls) == 2
     assert result["research_sources"][0]["metadata"]["source"] == "Wikidata structured data"
     assert result["research_candidates"][0]["article_title"] == "Metadata-only candidate"
+    assert "Stellar evolution changes over time" in result["response"]
+    assert result["citations"]
     assert "https://www.wikidata.org/wiki/Q123" in chat_calls[1]["messages"][1]["content"]
     assert "Metadata-only candidate" not in chat_calls[1]["messages"][1]["content"]
     assert result["retrieval_metadata"]["num_research_sources"] == 1
+
+
+def test_empty_external_search_uses_one_llm_query_rewrite_and_retries(monkeypatch):
+    chat_calls = []
+    search_calls = []
+
+    class FakeClient:
+        def chat(self, **kwargs):
+            chat_calls.append(kwargs)
+            if kwargs.get("format") == "json":
+                content = json.dumps({"search_query": "ammonia"})
+            else:
+                content = "Ammonia has the molecular formula NH3."
+            return SimpleNamespace(message=SimpleNamespace(content=content))
+
+    monkeypatch.setattr(
+        config,
+        "get_llm",
+        lambda: {
+            "client": FakeClient(),
+            "model": "llama3.1",
+            "provider": "ollama",
+        },
+    )
+    monkeypatch.setattr(
+        RagPipeline,
+        "retrieve",
+        lambda *_args, **_kwargs: [],
+    )
+
+    def fake_search(query, _fetcher):
+        search_calls.append(query)
+        if query == "molecule of ammonia?":
+            return {
+                "documents": [],
+                "candidates": [],
+                "warnings": [
+                    "No eligible external text sources matched the research query."
+                ],
+            }
+        return {
+            "documents": [{
+                "content": (
+                    "Ammonia is a compound of nitrogen and hydrogen with "
+                    "the formula NH3."
+                ),
+                "metadata": {
+                    "source": "Wikipedia",
+                    "article_title": "Ammonia",
+                    "source_url": "https://en.wikipedia.org/wiki/Ammonia",
+                    "source_license": "CC BY-SA 4.0",
+                    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+                },
+            }],
+            "candidates": [],
+            "warnings": [],
+        }
+
+    monkeypatch.setattr("src.knowledge_sources.search_public_sources", fake_search)
+
+    result = RagPipeline().process_query(
+        "molecule of ammonia?",
+        allow_external_research=True,
+    )
+
+    assert search_calls == ["molecule of ammonia?", "ammonia"]
+    assert len(chat_calls) == 2
+    assert chat_calls[0]["format"] == "json"
+    assert "Ammonia has the molecular formula NH3." in result["response"]
+    assert result["citations"]
+    assert "https://en.wikipedia.org/wiki/Ammonia" in result["citations"][0]
+    assert result["research_sources"][0]["metadata"]["article_title"] == "Ammonia"
+    assert result["research_warnings"] == []
 
 
 def test_external_research_is_not_called_when_local_evidence_suffices(monkeypatch):
@@ -228,7 +436,7 @@ def test_external_research_is_not_called_when_local_evidence_suffices(monkeypatc
             if kwargs.get("format") == "json":
                 content = json.dumps({"needs_research": False, "search_query": ""})
             else:
-                content = "The local documents answer the question."
+                content = "The local documents answer the question (documents/local.md)."
             return SimpleNamespace(message=SimpleNamespace(content=content))
 
     monkeypatch.setattr(
@@ -262,6 +470,7 @@ def test_external_research_is_not_called_when_local_evidence_suffices(monkeypatc
     assert result["research_sources"] == []
     assert result["research_warnings"] == []
     assert len(result["context_chunks"]) == 1
+    assert "The local documents answer the question" in result["response"]
 
 
 def test_weak_local_match_forces_research_and_is_not_answer_context(monkeypatch):
@@ -272,7 +481,14 @@ def test_weak_local_match_forces_research_and_is_not_answer_context(monkeypatch)
         def chat(self, **kwargs):
             captured.update(kwargs)
             return SimpleNamespace(
-                message=SimpleNamespace(content="Resident Evil Requiem was released on the sourced date.")
+                message=SimpleNamespace(
+                    content=(
+                        "Resident Evil Requiem was released on the sourced date "
+                        "(Resident Evil Requiem — Wikipedia; "
+                        "https://en.wikipedia.org/wiki/Resident_Evil_Requiem) "
+                        "[license: CC BY-SA 4.0]."
+                    )
+                )
             )
 
     monkeypatch.setattr(
@@ -327,6 +543,7 @@ def test_weak_local_match_forces_research_and_is_not_answer_context(monkeypatch)
     assert result["retrieval_metadata"]["num_retrieved_chunks"] == 1
     assert "Grand Theft Auto VI" not in captured["messages"][1]["content"]
     assert "Resident Evil Requiem release date source passage." in captured["messages"][1]["content"]
+    assert "Resident Evil Requiem was released" in result["response"]
 
 
 def test_weak_local_match_abstains_when_external_research_is_off(monkeypatch):

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from api import routes
 from api.main import app
+from src.knowledge_sources import wikipedia_attribution_metadata
 
 
 client = TestClient(app)
@@ -30,11 +31,31 @@ def test_homepage_serves_lightweight_ui():
     assert 'source.article_title' in response.text
     assert 'source.source_url' in response.text
     assert 'id="allow-external-research" type="checkbox"' in response.text
+    assert 'id="external-research-details" hidden' in response.text
     assert "Allow Wikipedia and other approved public sources" in response.text
+    assert 'id="allow-model-knowledge" type="checkbox">' in response.text
+    assert "allow_model_knowledge: modelKnowledgeEnabled" in response.text
+    assert "if no source text is found" in response.text
+    assert "Off by default. External-source answers use cited evidence." in response.text
+    assert "NASA NTRS" not in response.text
+    assert (
+        "externalResearchDetails.hidden = !externalResearchToggle.checked;"
+        in response.text
+    )
     assert "Wikipedia text is generally under CC BY-SA 4.0" in response.text
+    assert 'value="wikipedia"' in response.text
+    assert "CC BY-SA 4.0 attribution and revision history" in response.text
+    assert "Sources" in response.text
     assert 'id="provenance-notice"' in response.text
     assert 'value="wikidata" checked' in response.text
-    assert 'value="nasa_ntrs" checked' in response.text
+    assert 'value="nasa_ntrs"' not in response.text
+    assert "Selected sources are mixed as evenly as available" in response.text
+    assert "CC0 applies to metadata, not necessarily this work" in response.text
+    assert "Work-text license reported by OpenAlex" in response.text
+    assert "linked work text was not fetched or used as answer evidence" in response.text
+    assert 'addEventListener("change"' in response.text
+    assert "one short query-rewrite call" in response.text
+    assert "additional API charge" in response.text
     assert 'id="collect-dry-run" type="checkbox" checked' in response.text
 
 
@@ -72,8 +93,9 @@ def test_query_returns_cited_sources(monkeypatch, tmp_path):
     class FakePipeline:
         def process_query(self, question, k):
             return {
-                "response": "The company is based in Paris (company.pdf:page 2).",
+                "response": "The company is based in Paris.",
                 "model_used": "ollama/llama3.1",
+                "citations": ["(company.pdf:page 2)"],
                 "context_chunks": [
                     {
                         "distance": 0.2,
@@ -105,6 +127,11 @@ def test_query_returns_cited_sources(monkeypatch, tmp_path):
 
     assert response.status_code == 200
     assert response.json()["answer"].startswith("The company is based")
+    assert response.json()["answer_with_sources"].endswith(
+        "Sources:\n- (company.pdf:page 2)"
+    )
+    assert response.json()["answer"] == "The company is based in Paris."
+    assert response.json()["model_knowledge_used"] is False
     assert isinstance(response.json()["elapsed_ms"], int)
     assert response.json()["elapsed_ms"] >= 0
     assert "No external sources were searched or fetched" in response.json()["provenance_notice"]
@@ -132,8 +159,9 @@ def test_query_can_request_ephemeral_public_research(monkeypatch, tmp_path):
             question,
             k,
             allow_external_research=False,
+            allow_model_knowledge=False,
         ):
-            calls.append((question, k, allow_external_research))
+            calls.append((question, k, allow_external_research, allow_model_knowledge))
             return {
                 "response": "A sourced response.",
                 "model_used": "ollama/llama3.1",
@@ -196,7 +224,7 @@ def test_query_can_request_ephemeral_public_research(monkeypatch, tmp_path):
     )
 
     assert response.status_code == 200
-    assert calls == [("What is this entity?", 5, True)]
+    assert calls == [("What is this entity?", 5, True, False)]
     assert response.json()["external_research_attempted"] is True
     assert response.json()["external_research_used"] is True
     assert response.json()["research_candidates"][0]["work_license"] == "unknown"
@@ -233,6 +261,46 @@ def test_query_can_request_ephemeral_public_research(monkeypatch, tmp_path):
         "page": None,
         "similarity_score": None,
     }]
+
+
+def test_query_can_explicitly_allow_model_knowledge_fallback(monkeypatch, tmp_path):
+    calls = []
+
+    class FakePipeline:
+        def process_query(
+            self,
+            question,
+            k,
+            allow_model_knowledge=False,
+        ):
+            calls.append((question, k, allow_model_knowledge))
+            return {
+                "response": "Model-only answer (not source-verified): 4.",
+                "model_used": "ollama/llama3.1",
+                "context_chunks": [],
+                "research_sources": [],
+                "research_candidates": [],
+                "research_attempted": False,
+                "model_knowledge_used": True,
+            }
+
+    monkeypatch.setattr(routes, "_resolve_docs_path", lambda _: tmp_path)
+    monkeypatch.setattr(routes, "_load_pipeline", lambda _: FakePipeline())
+
+    response = client.post(
+        "/query",
+        json={
+            "question": "What is 2 + 2?",
+            "allow_model_knowledge": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert calls == [("What is 2 + 2?", 5, True)]
+    assert response.json()["model_knowledge_used"] is True
+    assert response.json()["sources"] == []
+    assert "general knowledge" in response.json()["provenance_notice"]
+    assert "not source-verified" in response.json()["provenance_notice"]
 
 
 def test_general_knowledge_index_excludes_uncleared_legacy_sources(monkeypatch, tmp_path):
@@ -334,6 +402,21 @@ def test_general_knowledge_policy_accepts_only_registered_sources():
         "collection_method": "api_fetch",
         "source_license": "CC BY-SA",
     })
+    wiki_metadata = wikipedia_attribution_metadata(
+        "Example article",
+        revision_id=456,
+        revision_timestamp="2026-11-23T12:00:00Z",
+    )
+    wiki_metadata.update({
+        "article_title": "Example article",
+        "source_url": "https://en.wikipedia.org/wiki/Example",
+        "collection_method": "wikipedia_api",
+    })
+    assert routes.is_policy_eligible_general_knowledge(wiki_metadata)
+    assert not routes.is_policy_eligible_general_knowledge({
+        **wiki_metadata,
+        "source_revision_id": None,
+    })
     assert routes.is_policy_eligible_general_knowledge({
         "source": "Wikipedia API",
         "collection_method": "api_fetch",
@@ -341,7 +424,7 @@ def test_general_knowledge_policy_accepts_only_registered_sources():
     })
 
 
-def test_provenance_notice_discloses_when_model_may_use_general_knowledge():
+def test_provenance_notice_discloses_that_general_knowledge_is_not_answer_evidence():
     notice = routes._provenance_notice({
         "context_chunks": [],
         "research_sources": [],
@@ -351,7 +434,7 @@ def test_provenance_notice_discloses_when_model_may_use_general_knowledge():
 
     assert "No external sources were searched or fetched" in notice
     assert "No local passages were retrieved" in notice
-    assert "model may use its general knowledge" in notice
+    assert "will not use model general knowledge as answer evidence" in notice
 
 
 def test_provenance_notice_distinguishes_irrelevant_local_matches():
@@ -364,6 +447,32 @@ def test_provenance_notice_distinguishes_irrelevant_local_matches():
     })
 
     assert "No relevant local passages were found" in notice
+
+
+def test_provenance_notice_reports_retrieved_local_evidence():
+    notice = routes._provenance_notice({
+        "context_chunks": [{
+            "metadata": {"file_path": "documents/company.pdf"},
+        }],
+        "research_sources": [],
+        "research_candidates": [],
+        "research_attempted": False,
+    })
+
+    assert "answer is grounded in retrieved local documents" in notice
+
+
+def test_provenance_notice_discloses_model_knowledge_answer():
+    notice = routes._provenance_notice({
+        "context_chunks": [],
+        "research_sources": [],
+        "research_candidates": [],
+        "research_attempted": True,
+        "model_knowledge_used": True,
+    })
+
+    assert "general knowledge" in notice
+    assert "not source-verified" in notice
 
 
 def test_health_reports_ollama_failure_without_provider_fallback(monkeypatch):
@@ -428,13 +537,14 @@ def test_collect_endpoint_uses_fixed_knowledge_folder_and_returns_topic_results(
         json={
             "topics": ["stellar evolution", "stellar evolution", "core collapse"],
             "num_articles": 2,
-            "sources": ["wikidata"],
+            "sources": ["wikidata", "wikipedia"],
             "dry_run": True,
         },
     )
 
     assert response.status_code == 200
     assert response.json()["total_documents"] == 4
+    assert calls[0]["sources"] == ["wikidata", "wikipedia"]
     assert [item["topic"] for item in response.json()["results"]] == [
         "stellar evolution",
         "core collapse",
@@ -452,11 +562,6 @@ def test_collect_endpoint_uses_fixed_knowledge_folder_and_returns_topic_results(
 def test_collect_endpoint_rejects_blank_topics_and_empty_sources():
     blank_topic = client.post("/collect", json={"topics": ["  "]})
     empty_sources = client.post("/collect", json={"topics": ["python"], "sources": []})
-    unapproved_source = client.post(
-        "/collect",
-        json={"topics": ["python"], "sources": ["wikipedia"]},
-    )
 
     assert blank_topic.status_code == 422
     assert empty_sources.status_code == 422
-    assert unapproved_source.status_code == 422

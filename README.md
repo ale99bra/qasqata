@@ -36,6 +36,16 @@ fallback. Embeddings use the configured Sentence Transformers model locally.
 The first indexing/query operation downloads the embedding model if it is not
 already cached locally.
 
+## Tests
+
+Run the test suite from the project root:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+GitHub Actions runs the same test suite on pushes and pull requests.
+
 ## Browser interface
 
 Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) after starting the API.
@@ -43,17 +53,25 @@ Ask questions against `documents/` or a company/topic subfolder; responses show
 the answer, model, source file, page when available, similarity score, and
 elapsed query time. Folder pickers list existing document folders; custom paths
 remain available for new upload destinations.
+Answers require cited evidence by default. A separate, unchecked option allows
+the selected model to answer from its general knowledge only when no usable
+source text is found. Such answers are labeled as unverified and may be
+inaccurate or outdated; this is not a reliable confidence check. If OpenAI is
+configured, the query is sent to OpenAI and may incur an API charge.
 Collected Markdown references also show the source name, article title, and
 clickable original URL when those fields are available.
 The optional “Search approved public sources” checkbox is off by default. When
 enabled, unrelated/weak local matches are discarded and the system searches
-Wikipedia, Wikidata, NASA NTRS, and OpenAlex; for relevant local passages, the
-LLM judges whether more evidence is needed. Wikipedia article text is generally
-available under CC BY-SA 4.0; the interface provides article, revision-history,
-and license links. Page-specific notices, third-party exceptions, and
-share-alike obligations may apply. Enabling external research explicitly opts
-into these sources for that query. Query-time results are not saved
-automatically.
+Wikipedia, Wikidata, and OpenAlex; for relevant local passages, the LLM judges
+whether more evidence is needed. Wikipedia article text is generally available
+under CC BY-SA 4.0; the interface provides article, revision-history, and
+license links. Page-specific notices, third-party exceptions, and share-alike
+obligations may apply. Enabling external research explicitly opts into these
+public sources for that query. Query-time results are not saved automatically.
+If the first search returns no usable text, the configured model
+may make one additional, short query-rewrite call and retry once. The rewritten
+query is only used to locate sources; answers still require cited source text.
+With `LLM_PROVIDER=openai`, this fallback may incur an additional API charge.
 OpenAlex can also return bibliographic metadata as research leads. That
 metadata is labeled separately and is never treated as evidence; linked work
 text is not fetched, and each work's license may be unknown.
@@ -62,8 +80,11 @@ local passages were retrieved, and that rights in local files are not verified
 by the system. This is a provenance notice, not a legal-liability waiver.
 Upload supported files to a folder under `documents/` and see the indexed chunk
 count. The “Populate general knowledge” form accepts comma-separated topics,
-article count, and source choices. It starts in dry-run mode so you can preview
-before saving; uncheck the option to write into
+article count, and source choices. Wikipedia collection is opt-in and stores
+plain text with revision, contributor-history, attribution, and license metadata.
+The UI renders sources separately from the answer; terminal/API clients can use
+the `answer_with_sources` field. Collection starts in dry-run mode so you can
+preview before saving; uncheck the option to write into
 `documents/general_knowledge/<topic>/`. Collections use public sources and may
 take a little while.
 
@@ -83,6 +104,16 @@ curl.exe -X POST http://127.0.0.1:8000/query `
   -d '{"question":"What does this company do?","docs_path":"documents/company_name"}'
 ```
 
+For a terminal-friendly answer with formatted references, use
+`answer_with_sources` from the JSON response:
+
+```powershell
+$result = Invoke-RestMethod -Uri "http://127.0.0.1:8000/query" `
+  -Method Post -ContentType "application/json" `
+  -Body '{"question":"What does this company do?","docs_path":"documents/company_name"}'
+$result.answer_with_sources
+```
+
 For an explicit per-query public-source search opt-in:
 
 ```powershell
@@ -91,14 +122,28 @@ curl.exe -X POST http://127.0.0.1:8000/query `
   -d '{"question":"What is stellar evolution?","docs_path":"documents/general_knowledge","allow_external_research":true}'
 ```
 
+For an explicit opt-in to a model-only fallback when no usable source text is
+found (independent of public-source search):
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/query `
+  -H "Content-Type: application/json" `
+  -d '{"question":"What is 2 + 2?","docs_path":"documents/general_knowledge","allow_model_knowledge":true}'
+```
+
 The application filters local passages using a similarity relevance gate. If
 none are relevant, it searches directly; otherwise, the model may request a
 bounded search if local evidence is incomplete. When enabled, Wikipedia text
 is included with its article, contributor-history, revision, and license
-references; Wikidata and NASA use their respective rights gates. OpenAlex is
-metadata-only. The application, not the model, enforces source selection and
-attribution. Results are ephemeral for that answer; `/query` never writes them
-to disk.
+references; Wikidata uses its CC0 data, and OpenAlex is metadata-only. The
+application, not the model, enforces source selection and attribution. If
+the initial external search returns no text, the configured model can rewrite
+the search query once and retry; it cannot provide answer facts by itself. This
+fallback may make an additional API call with the OpenAI provider. Results are
+ephemeral for that answer; `/query` never writes them to disk. The separate
+`allow_model_knowledge` option permits an unverified answer only if no source
+text is available after retrieval and any enabled external search. The
+application labels that response as model knowledge and does not add citations.
 
 Upload one or more files using the same multipart `file` field. The optional
 `directory` field selects a subdirectory under `documents/`:
@@ -115,39 +160,49 @@ set it to `false` to save files:
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/collect `
   -H "Content-Type: application/json" `
-  -d '{"topics":["stellar evolution"],"num_articles":2,"sources":["wikidata","nasa_ntrs"],"dry_run":true}'
+  -d '{"topics":["stellar evolution"],"num_articles":2,"sources":["wikidata"],"dry_run":true}'
 ```
 
 Queries return an answer, local source paths/page numbers, external source
 metadata and rights information when used, similarity scores, and the selected
-model. A local-only query with no supported documents can still be answered
-using the configured LLM's general knowledge; external research is separately
-opt-in.
+model. Answers require citable local or external source text: if no suitable
+evidence is available, the system abstains rather than answering from the
+model's general knowledge. The UI displays references separately from answer
+text, and `/query` also returns `answer_with_sources` for terminal consumers.
+The application formats references from retrieved metadata; this does not
+independently verify every claim or guarantee legal compliance. Review cited
+sources and their terms.
 
 ## Populate general knowledge
 
-`populate_general_knowledge.py` defaults to two allowlisted sources:
+`populate_general_knowledge.py` defaults to Wikidata:
 
 ```powershell
 python populate_general_knowledge.py --topic "stellar evolution" --num-articles 3 --dry-run
-python populate_general_knowledge.py --topics astronomy,physics --sources wikidata,nasa_ntrs
+python populate_general_knowledge.py --topics astronomy,physics --sources wikidata
+python populate_general_knowledge.py --topic "stellar evolution" --sources wikipedia --dry-run
 ```
 
 Wikidata contributes structured entity descriptions and selected statements
-under its CC0 data dedication, with entity and statement-reference URLs. NASA
-NTRS text is fetched only when the individual record says the work belongs to
-the U.S. Government, contains no third-party material, has no contractor or
-publisher ownership, has a public-use determination, is publicly distributed,
-and offers a text download. Its rights scope is recorded as the United States.
-Unknown or failing checks cause the text to be skipped, not guessed.
+under its CC0 data dedication, with entity and statement-reference URLs.
 
-The persistent collector intentionally does not save Wikipedia text, public
-GitHub READMEs, arbitrary URLs, or generic web pages under this strict policy.
-Public availability is not a content license. Dry-run previews without writing
+Wikipedia can be explicitly selected for persistent text collection. The
+collector saves text-only extracts with the article URL, exact revision ID and
+timestamp, revision/history links, attribution, and CC BY-SA 4.0 license link.
+Multiple selected sources are collected together and their results are
+interleaved as evenly as available within the per-topic document limit; for
+example, select both `wikidata` and `wikipedia` to combine structured facts
+with narrative passages.
+This is not blanket rights clearance: pages can contain third-party material
+or page-specific notices, so review those before reuse or redistribution.
+Public availability is not itself a content license. GitHub READMEs, arbitrary
+URLs, and generic web pages are not saved. Dry-run previews without writing
 files; otherwise eligible results are saved atomically with source, title, URL,
 rights basis, and date metadata. Existing topic folders are skipped unless
-`--append` is specified. The separate query-time Wikipedia option is ephemeral
-and carries attribution; it is not a public-domain designation.
+`--append` is specified. When appending, new results are mixed according to the
+selected sources; enable append to add Wikipedia content to an existing
+Wikidata-only topic folder. Query-time Wikipedia research remains ephemeral
+unless the separate collector is explicitly selected.
 
 Example collected document:
 
@@ -173,10 +228,10 @@ For recurring collection, create a Windows Task Scheduler task with
 parameters, and the project root as the working directory.
 
 Limitations: Wikidata provides structured facts rather than long-form
-explanations. NASA NTRS rights checks are conservative and U.S.-scope only;
-they are not a guarantee of zero legal risk. Wikipedia article text is used
-under CC BY-SA 4.0 with links to the article and revision history; third-party
-exceptions and share-alike obligations may apply. OpenAlex and Semantic Scholar
+explanations. Wikipedia's default text license is CC BY-SA 4.0; attribution,
+share-alike, and page-specific third-party requirements may apply, and the
+collector cannot determine every page's rights.
+OpenAlex and Semantic Scholar
 can help find bibliographic records, but their APIs do not automatically grant
 rights to linked article text. The OpenAlex API data itself is CC0; this applies
 to the metadata candidate, not the underlying paper. Previously collected

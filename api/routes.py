@@ -16,7 +16,7 @@ from src.knowledge_sources import (
     is_policy_eligible_general_knowledge,
     wikipedia_attribution_metadata,
 )
-from src.rag_pipeline import RagPipeline
+from src.rag_pipeline import RagPipeline, format_answer_with_sources
 from populate_general_knowledge import Fetcher, collect_topic, slugify
 
 router = APIRouter()
@@ -33,13 +33,14 @@ class QueryRequest(BaseModel):
     docs_path: str = "documents"
     k: int = Field(default=5, ge=1, le=20)
     allow_external_research: bool = False
+    allow_model_knowledge: bool = False
 
 
 class CollectionRequest(BaseModel):
     topics: List[str] = Field(min_length=1, max_length=10)
     num_articles: int = Field(default=3, ge=1, le=10)
-    sources: List[Literal["wikidata", "nasa_ntrs"]] = Field(
-        default_factory=lambda: ["wikidata", "nasa_ntrs"],
+    sources: List[Literal["wikidata", "wikipedia"]] = Field(
+        default_factory=lambda: ["wikidata"],
         min_length=1,
     )
     dry_run: bool = True
@@ -157,12 +158,18 @@ def _provenance_notice(result: Dict[str, Any]) -> str:
     external_sources = result.get("research_sources", [])
     candidates = result.get("research_candidates", [])
     research_attempted = bool(result.get("research_attempted"))
+    model_knowledge_used = bool(result.get("model_knowledge_used"))
     retrieval_metadata = result.get("retrieval_metadata", {})
     had_retrieval = bool(
         isinstance(retrieval_metadata, dict)
         and retrieval_metadata.get("num_retrieved_chunks", 0)
     )
 
+    if model_knowledge_used:
+        return (
+            "No usable source text was found. This answer comes from the model's "
+            "general knowledge, is not source-verified, and may be inaccurate or outdated."
+        )
     if external_sources:
         if local_sources:
             evidence_notice = (
@@ -195,7 +202,8 @@ def _provenance_notice(result: Dict[str, Any]) -> str:
                 "No external source text was used. "
                 f"{local_status}. External bibliographic metadata was fetched "
                 "as a research lead, but was not used as answer evidence; the "
-                "model may use its general knowledge. Linked work text was not fetched."
+                "system will not use model general knowledge as answer evidence. "
+                "Linked work text was not fetched."
             )
     elif research_attempted:
         if local_sources:
@@ -211,8 +219,8 @@ def _provenance_notice(result: Dict[str, Any]) -> str:
             )
             evidence_notice = (
                 "External research was attempted, but no approved external source "
-                f"text was used and {local_status}. The model may use its "
-                "general knowledge."
+                f"text was used and {local_status}. The system will not use model "
+                "general knowledge as answer evidence."
             )
     elif local_sources:
         evidence_notice = (
@@ -227,7 +235,8 @@ def _provenance_notice(result: Dict[str, Any]) -> str:
         )
         evidence_notice = (
             "No external sources were searched or fetched for this query. "
-            f"{local_status}, so the model may use its general knowledge."
+            f"{local_status}. The system will not use model general knowledge as "
+            "answer evidence."
         )
 
     wikipedia_used = any(
@@ -305,14 +314,16 @@ def query(request: QueryRequest) -> Dict[str, Any]:
 
     try:
         pipeline = _load_pipeline(directory)
+        query_options = {}
         if request.allow_external_research:
-            result = pipeline.process_query(
-                question,
-                k=request.k,
-                allow_external_research=True,
-            )
-        else:
-            result = pipeline.process_query(question, k=request.k)
+            query_options["allow_external_research"] = True
+        if request.allow_model_knowledge:
+            query_options["allow_model_knowledge"] = True
+        result = pipeline.process_query(
+            question,
+            k=request.k,
+            **query_options,
+        )
     except (ConnectionError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except (FileNotFoundError, PermissionError, RuntimeError) as exc:
@@ -381,6 +392,10 @@ def query(request: QueryRequest) -> Dict[str, Any]:
     research_warnings.extend(getattr(pipeline, "source_warnings", []))
     return {
         "answer": result["response"],
+        "answer_with_sources": format_answer_with_sources(
+            result["response"],
+            result.get("citations", []),
+        ),
         "provenance_notice": _provenance_notice(result),
         "elapsed_ms": round((time.perf_counter() - started_at) * 1000),
         "sources": sources,
@@ -388,6 +403,7 @@ def query(request: QueryRequest) -> Dict[str, Any]:
         "model_used": result.get("model_used"),
         "external_research_attempted": bool(result.get("research_attempted")),
         "external_research_used": bool(result.get("research_sources")),
+        "model_knowledge_used": bool(result.get("model_knowledge_used")),
         "research_warnings": research_warnings,
     }
 

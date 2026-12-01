@@ -2,8 +2,8 @@
 
 import json
 import re
-from typing import Any, Dict, List, Protocol, Tuple
-from urllib.parse import quote, urlencode, urljoin, urlparse
+from typing import Any, Dict, List, Protocol
+from urllib.parse import quote, urlencode, urlparse
 
 
 WIKIDATA_API = "https://www.wikidata.org/w/api.php"
@@ -14,15 +14,18 @@ WIKIPEDIA_LICENSE_DESCRIPTION = (
     "CC BY-SA 4.0 (default Wikipedia text license; check page-specific notices)"
 )
 WIKIPEDIA_HISTORY_URL = "https://en.wikipedia.org/w/index.php"
-NASA_NTRS_API = "https://ntrs.nasa.gov/api/citations/search"
-NASA_NTRS_URL = "https://ntrs.nasa.gov"
+_WIKIPEDIA_STOP_WORDS = {
+    "a", "an", "and", "at", "by", "for", "from", "in", "of", "on", "the", "to",
+}
+_ROMAN_NUMERAL_VALUES = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+_ROMAN_NUMERAL_PATTERN = re.compile(
+    r"(?i)m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+)
 NASA_RIGHTS_URL = "https://sti.nasa.gov/disclaimers/"
 OPENALEX_API = "https://api.openalex.org/works"
 OPENALEX_LICENSE_URL = "https://help.openalex.org/api/"
 MAX_QUERY_LENGTH = 120
 MAX_WIKIPEDIA_CHARS = 6_000
-MAX_NTRS_BYTES = 2 * 1024 * 1024
-MAX_NTRS_CHARS = 12_000
 WIKIDATA_PROPERTIES = {
     "P17": "country",
     "P31": "instance of",
@@ -60,6 +63,39 @@ def _is_canonical_wikipedia_article_url(value: Any) -> bool:
 def is_policy_eligible_general_knowledge(metadata: Dict[str, Any]) -> bool:
     """Check source metadata against the app's policy, not make a legal determination."""
     collection_method = metadata.get("collection_method")
+    if collection_method == "wikipedia_api":
+        article_title = metadata.get("article_title")
+        revision_id = metadata.get("source_revision_id")
+        if (
+            metadata.get("source") != "Wikipedia"
+            or metadata.get("source_license") != WIKIPEDIA_LICENSE_DESCRIPTION
+            or metadata.get("license_url") != WIKIPEDIA_LICENSE_URL
+            or not isinstance(article_title, str)
+            or not article_title.strip()
+            or not _is_canonical_wikipedia_article_url(metadata.get("source_url"))
+            or not isinstance(revision_id, int)
+            or isinstance(revision_id, bool)
+            or revision_id <= 0
+        ):
+            return False
+
+        expected_revision_url = (
+            f"{WIKIPEDIA_HISTORY_URL}?{urlencode({'oldid': revision_id})}"
+        )
+        expected_history_url = (
+            f"{WIKIPEDIA_HISTORY_URL}?"
+            f"{urlencode({'title': article_title.replace(' ', '_'), 'action': 'history'})}"
+        )
+        attribution = f"{article_title} on Wikipedia; see contributor history."
+        change_notice = metadata.get("content_change_notice")
+        return bool(
+            metadata.get("source_revision_url") == expected_revision_url
+            and metadata.get("source_history_url") == expected_history_url
+            and metadata.get("attribution_text") == attribution
+            and isinstance(change_notice, str)
+            and "Text only (no media) was excerpted from this revision" in change_notice
+            and "third-party exceptions" in change_notice
+        )
     if collection_method == "wikidata_api":
         return (
             metadata.get("source") == "Wikidata structured data"
@@ -356,71 +392,70 @@ def search_wikidata(query: str, fetcher: Fetcher, limit: int = 5) -> List[Dict[s
     return records
 
 
-def _ntrs_text_is_public_domain(record: Dict[str, Any]) -> bool:
-    """Require explicit NASA ownership and absence of third-party material."""
-    copyright_record = record.get("copyright")
-    if not isinstance(copyright_record, dict):
+def _normalized_title_tokens(text: str) -> List[str]:
+    tokens = re.findall(r"[a-z]+|\d+", text.casefold())
+    return [token for token in tokens if token not in _WIKIPEDIA_STOP_WORDS]
+
+
+def _normalized_title_token(token: str) -> str:
+    if token.isdigit():
+        return str(int(token))
+    if not _ROMAN_NUMERAL_PATTERN.fullmatch(token):
+        return token
+
+    total = 0
+    previous_value = 0
+    for character in reversed(token.casefold()):
+        value = _ROMAN_NUMERAL_VALUES[character]
+        total += -value if value < previous_value else value
+        previous_value = max(previous_value, value)
+    return str(total)
+
+
+def _wikipedia_title_matches(query: str, title: str) -> bool:
+    """Reject search hits whose titles do not correspond to the requested topic."""
+    query_tokens = _normalized_title_tokens(query)
+    title_tokens = _normalized_title_tokens(title)
+    if not query_tokens or not title_tokens:
         return False
-    return (
-        copyright_record.get("belongsToUsGov") is True
-        and copyright_record.get("containsThirdPartyMaterial") is False
-        and copyright_record.get("belongsToContractor") is False
-        and copyright_record.get("belongsToPublisher") is False
-        and copyright_record.get("determinationType") == "GOV_PUBLIC_USE_PERMITTED"
-        and record.get("distribution") == "PUBLIC"
-        and record.get("downloadsAvailable") is True
+
+    normalized_title_tokens = {_normalized_title_token(token) for token in title_tokens}
+
+    def query_token_matches_title(query_token: str) -> bool:
+        normalized_query_token = _normalized_title_token(query_token)
+        if normalized_query_token in normalized_title_tokens:
+            return True
+        if len(query_token) < 2:
+            return False
+
+        for start in range(len(title_tokens)):
+            acronym = ""
+            for title_token in title_tokens[start:]:
+                acronym += title_token[0]
+                if acronym == query_token:
+                    return True
+                if len(acronym) >= len(query_token):
+                    break
+        return False
+
+    if all(query_token_matches_title(token) for token in query_tokens):
+        return True
+
+    # Search-ranked titles can name only the subject, not every queried relation.
+    normalized_query_tokens = {
+        _normalized_title_token(token) for token in query_tokens
+    }
+    return all(
+        _normalized_title_token(token) in normalized_query_tokens
+        for token in title_tokens
     )
-
-
-def _ntrs_download_url(record: Dict[str, Any]) -> str:
-    """Return only an NTRS-hosted full-text URL from a search result."""
-    downloads = record.get("downloads")
-    if not isinstance(downloads, list):
-        return ""
-    for download in downloads:
-        if not isinstance(download, dict):
-            continue
-        links = download.get("links")
-        if not isinstance(links, dict):
-            continue
-        path = links.get("fulltext")
-        if not isinstance(path, str) or not path:
-            continue
-        url = urljoin(NASA_NTRS_URL + "/", path)
-        parsed = urlparse(url)
-        if (
-            parsed.scheme == "https"
-            and parsed.hostname == "ntrs.nasa.gov"
-            and parsed.path.startswith("/api/citations/")
-            and parsed.path.endswith(".txt")
-        ):
-            return url
-    return ""
-
-
-def _wikipedia_title_search_query(query: str) -> str:
-    title_query = re.sub(
-        r"^(?:when|where|who|what|why|how)\s+"
-        r"(?:is|are|was|were|do|does|did|has|have|had|can|could|will|would)\s+",
-        "",
-        query,
-        flags=re.IGNORECASE,
-    )
-    title_query = re.sub(
-        r"\s+(?:release|released|release date|launch|launched|launch date|"
-        r"publication date|published|created|founded|born|died|invented)"
-        r"[?.!]*$",
-        "",
-        title_query,
-        flags=re.IGNORECASE,
-    )
-    return title_query.strip(" \t?!.")
 
 
 def _search_wikipedia_once(
     query: str,
     fetcher: Fetcher,
     limit: int,
+    title_query: str,
 ) -> List[Dict[str, Any]]:
     params = urlencode({
         "action": "query",
@@ -444,6 +479,17 @@ def _search_wikipedia_once(
     if not isinstance(pages, list):
         raise RuntimeError("Wikipedia returned an invalid search result list.")
 
+    def search_result_order(entry):
+        original_position, page = entry
+        index = page.get("index") if isinstance(page, dict) else None
+        if isinstance(index, int) and not isinstance(index, bool):
+            return index, original_position
+        return original_position + 1, original_position
+
+    pages = [
+        page
+        for _, page in sorted(enumerate(pages), key=search_result_order)
+    ]
     documents = []
     for page in pages[:limit]:
         if not isinstance(page, dict):
@@ -451,6 +497,8 @@ def _search_wikipedia_once(
         title = page.get("title")
         extract = page.get("extract")
         if not isinstance(title, str) or not title.strip():
+            continue
+        if not _wikipedia_title_matches(title_query, title):
             continue
         if not isinstance(extract, str) or not extract.strip():
             continue
@@ -505,7 +553,7 @@ def search_wikipedia(
     if limit < 1:
         raise ValueError("Wikipedia result limit must be at least one.")
 
-    title_query = _wikipedia_title_search_query(query)
+    title_query = query.strip(" \t?!.")
     search_queries = []
     title_search = f'intitle:"{title_query}"'
     if title_query and len(title_search) <= MAX_QUERY_LENGTH:
@@ -514,111 +562,15 @@ def search_wikipedia(
         search_queries.append(query)
 
     for search_query in search_queries:
-        documents = _search_wikipedia_once(search_query, fetcher, limit)
+        documents = _search_wikipedia_once(
+            search_query,
+            fetcher,
+            limit,
+            title_query=title_query,
+        )
         if documents:
             return documents
     return []
-
-
-def search_nasa_ntrs(
-    query: str,
-    fetcher: Fetcher,
-    limit: int = 2,
-) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """Fetch only NTRS text with explicit U.S.-government rights evidence."""
-    query = _validate_query(query)
-    if limit < 1:
-        raise ValueError("NASA NTRS result limit must be at least one.")
-
-    params = urlencode({"q": query, "sort": "mostRelevant", "limit": min(limit * 5, 10)})
-    payload = _request_json(fetcher, f"{NASA_NTRS_API}?{params}")
-    results = payload.get("results", [])
-    if not isinstance(results, list):
-        raise RuntimeError("NASA NTRS returned an invalid search result list.")
-
-    documents = []
-    rejected = 0
-    for record in results:
-        if not isinstance(record, dict):
-            continue
-        if not _ntrs_text_is_public_domain(record):
-            rejected += 1
-            continue
-        download_url = _ntrs_download_url(record)
-        if not download_url:
-            rejected += 1
-            continue
-
-        raw_content = fetcher.get(
-            download_url,
-            accept="text/plain",
-            limit=MAX_NTRS_BYTES,
-        )
-        content = raw_content.decode("utf-8", errors="replace")
-        content = re.sub(r"\s+", " ", content).strip()
-        if not content or content.startswith("%PDF"):
-            rejected += 1
-            continue
-        if len(content) > MAX_NTRS_CHARS:
-            content = content[:MAX_NTRS_CHARS].rsplit(" ", 1)[0].rstrip()
-            content += " [Text truncated for this answer.]"
-
-        record_id = record.get("id")
-        title = record.get("title")
-        if (
-            isinstance(record_id, bool)
-            or not isinstance(record_id, (str, int))
-            or not isinstance(title, str)
-            or not title.strip()
-        ):
-            rejected += 1
-            continue
-        authors = []
-        affiliations = record.get("authorAffiliations", [])
-        if not isinstance(affiliations, list):
-            affiliations = []
-        for affiliation in affiliations:
-            if not isinstance(affiliation, dict):
-                continue
-            author_meta = affiliation.get("meta")
-            if not isinstance(author_meta, dict):
-                continue
-            author_data = author_meta.get("author")
-            if not isinstance(author_data, dict):
-                continue
-            author = author_data.get("name")
-            if isinstance(author, str) and author:
-                authors.append(author)
-
-        source_url = f"{NASA_NTRS_URL}/citations/{record_id}"
-        documents.append({
-            "content": content,
-            "metadata": {
-                "source": "NASA Technical Reports Server",
-                "article_title": title.strip(),
-                "authors": authors,
-                "source_url": source_url,
-                "source_id": str(record_id),
-                "source_license": "U.S. Government work; public domain in the United States",
-                "license_url": NASA_RIGHTS_URL,
-                "rights_scope": "United States",
-                "rights_evidence": (
-                    "NTRS record marks U.S. Government ownership, no third-party "
-                    "material, no contractor/publisher ownership, and public use permitted."
-                ),
-                "collection_method": "nasa_ntrs_api",
-            },
-        })
-        if len(documents) >= limit:
-            break
-
-    warnings = []
-    if rejected:
-        warnings.append(
-            f"NASA NTRS returned {rejected} item(s) without sufficient public-domain "
-            "rights evidence; their text was not fetched."
-        )
-    return documents, warnings
 
 
 def search_openalex_metadata(
@@ -673,11 +625,12 @@ def search_openalex_metadata(
         ):
             landing_page = work_id
         candidates.append({
-            "source": "OpenAlex metadata (CC0)",
+            "source": "OpenAlex bibliographic metadata",
             "article_title": title.strip(),
             "authors": authors,
             "source_url": landing_page,
             "source_id": work_id,
+            "metadata_license": "CC0-1.0",
             "source_license": "CC0-1.0 (OpenAlex metadata only)",
             "license_url": OPENALEX_LICENSE_URL,
             "work_license": location.get("license") or "unknown",
@@ -693,9 +646,8 @@ def search_public_sources(
     fetcher: Fetcher,
     wikipedia_limit: int = 2,
     wikidata_limit: int = 5,
-    nasa_limit: int = 2,
 ) -> Dict[str, Any]:
-    """Search fixed sources and return ephemeral text plus metadata-only candidates."""
+    """Search Wikipedia and Wikidata text plus OpenAlex metadata leads."""
     query = _validate_query(query)
     documents: List[Dict[str, Any]] = []
     candidates: List[Dict[str, Any]] = []
@@ -708,16 +660,6 @@ def search_public_sources(
         documents.extend(search_wikidata(query, fetcher, limit=wikidata_limit))
     except (OSError, RuntimeError) as exc:
         warnings.append(f"Wikidata search failed: {exc}")
-    try:
-        nasa_documents, nasa_warnings = search_nasa_ntrs(
-            query,
-            fetcher,
-            limit=nasa_limit,
-        )
-        documents.extend(nasa_documents)
-        warnings.extend(nasa_warnings)
-    except (OSError, RuntimeError) as exc:
-        warnings.append(f"NASA NTRS search failed: {exc}")
     try:
         candidates.extend(search_openalex_metadata(query, fetcher))
     except (OSError, RuntimeError) as exc:

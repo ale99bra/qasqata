@@ -70,6 +70,12 @@
     .result { margin-top: 1.25rem; padding-top: 1.1rem; border-top: 1px solid #e8ecf2; }
     .result h3 { margin: 0 0 .6rem; font-size: .95rem; }
     .answer { line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .answer hr { border: 0; border-top: 1px solid #e3e8f0; margin: .75rem 0; }
+    .answer pre { margin: .5rem 0; }
+    .answer a { color: #2458b8; }
+    .answer ul, .answer ol { margin: .35rem 0; padding-left: 1.4rem; white-space: normal; }
+    .answer li { margin: .2rem 0; }
+    .answer li > ul, .answer li > ol { margin: .2rem 0; }
     .meta { margin: .85rem 0; color: #637087; font-size: .84rem; }
     .sources { display: grid; gap: .55rem; padding: 0; list-style: none; }
     .sources li { padding: .7rem; background: #f5f7fb; border-radius: 8px; overflow-wrap: anywhere; }
@@ -81,6 +87,7 @@
     .success { color: #167447; }
     code { padding: .12rem .3rem; background: #eef2f8; border-radius: 4px; overflow-wrap: anywhere; }
     pre { padding: .8rem; overflow-x: auto; background: #f5f7fb; border-radius: 8px; font-size: .82rem; }
+    pre code { padding: 0; background: transparent; }
     .hint { margin: .45rem 0 0; color: #637087; font-size: .82rem; line-height: 1.5; }
     fieldset { margin: .95rem 0 0; padding: .8rem; border: 1px solid #cbd4e1; border-radius: 8px; }
     legend { padding: 0 .25rem; font-size: .88rem; font-weight: 650; }
@@ -109,7 +116,7 @@
     <div class="grid">
       <section class="card" aria-labelledby="ask-title">
         <h2 id="ask-title">Ask a question</h2>
-        <p class="intro">Answers are generated from the selected document folder. References include article attribution and links when available, alongside file paths, page numbers, similarity scores, and model details.</p>
+        <p class="intro">Answers use cited evidence by default. References are rendered separately below with attribution, links, file paths, and similarity scores; terminal/API clients can use the formatted answer with its sources.</p>
         <form id="query-form">
           <label for="question">Question</label>
           <textarea id="question" name="question" required placeholder="What does this company do?"></textarea>
@@ -126,7 +133,12 @@
           <p id="folder-status" class="hint" role="status" aria-live="polite">Loading folders…</p>
           <p class="hint">Choose an existing folder or select <em>Custom path…</em> to enter one.</p>
           <label class="check-option"><input id="allow-external-research" type="checkbox"> Allow Wikipedia and other approved public sources to find cited information for this query when local evidence is insufficient</label>
-          <p class="hint">Off by default. When enabled, the question may be sent to Wikipedia, Wikidata, NASA NTRS, and OpenAlex. Wikipedia text is generally under CC BY-SA 4.0; answers include article, revision-history, and license links. Check page notices; third-party exceptions or share-alike obligations may apply. Wikidata is CC0, NASA text must pass record-level rights checks, and OpenAlex provides metadata only. Results are not saved.</p>
+          <p class="hint">Off by default. External-source answers use cited evidence.</p>
+          <div id="external-research-details" hidden>
+            <p class="hint">The question may be sent to Wikipedia, Wikidata, and OpenAlex. Wikipedia text is generally under CC BY-SA 4.0; check page notices, attribution, and share-alike terms. Wikidata is CC0; OpenAlex provides metadata only. If the first search finds no text, the configured LLM may make one short query-rewrite call and retry; OpenAI may incur an additional API charge. Results are not saved.</p>
+          </div>
+          <label class="check-option"><input id="allow-model-knowledge" type="checkbox"> Allow an answer from the model's general knowledge if no source text is found</label>
+          <p class="hint">Off by default. The answer is unverified and may be inaccurate or outdated. If OpenAI is configured, the query is sent there and may incur a charge.</p>
           <label for="result-count">Maximum source passages</label>
           <select id="result-count" name="k">
             <option value="5" selected>5</option>
@@ -176,32 +188,314 @@
 
         <section class="card" aria-labelledby="collect-title">
           <h2 id="collect-title">Populate general knowledge</h2>
-          <p class="intro">Collect CC0 facts and rights-checked public-domain NASA reports by topic. Preview is enabled by default; saved files go into <code>documents/general_knowledge/&lt;topic&gt;/</code>.</p>
+          <p class="intro">Collect CC0 Wikidata facts and/or Wikipedia text by topic. Preview is enabled by default; saved files go into <code>documents/general_knowledge/&lt;topic&gt;/</code>.</p>
           <form id="collect-form">
             <label for="collect-topics">Topics</label>
-            <input id="collect-topics" name="topics" required maxlength="1000" placeholder="stellar evolution, core collapse supernova">
+            <input id="collect-topics" name="topics" required maxlength="1000" placeholder="stellar evolution, GTA 6, roman empire, ...">
             <p class="hint">Separate multiple topics with commas (up to 10 topics).</p>
             <label for="collect-count">Documents per topic</label>
             <input id="collect-count" name="num_articles" type="number" min="1" max="10" value="3" required>
+            <p class="hint">This is the total per-topic limit. Selected sources are mixed as evenly as available, so you can select Wikidata and Wikipedia together for structured facts and narrative text.</p>
             <fieldset>
               <legend>Sources</legend>
               <label class="check-option"><input type="checkbox" name="collect-source" value="wikidata" checked> Wikidata structured data (CC0)</label>
-              <label class="check-option"><input type="checkbox" name="collect-source" value="nasa_ntrs" checked> NASA Technical Reports Server (rights checked per record)</label>
+              <label class="check-option"><input type="checkbox" name="collect-source" value="wikipedia" checked> Wikipedia article text (CC BY-SA 4.0 attribution and revision history)</label>
             </fieldset>
+            <p class="hint">Wikipedia text is stored with article, revision, contributor-history, attribution, and license details. Wikipedia pages can contain material with separate rights notices; review the page and license before redistribution. This is not a legal determination.</p>
             <label class="check-option"><input id="collect-dry-run" type="checkbox" checked> Preview only (dry-run; do not save files)</label>
             <label class="check-option"><input id="collect-append" type="checkbox"> Add to an existing topic folder</label>
             <button id="collect-button" type="submit">Preview collection</button>
           </form>
           <div id="collect-message" class="message" role="status" aria-live="polite"></div>
           <ul id="collection-results" class="collection-results" hidden></ul>
-          <p class="hint">Unverified web pages, Wikipedia text, and GitHub README content are not collected. NASA documents are saved only when the record provides the required rights evidence.</p>
+          <p class="hint">Arbitrary web pages and GitHub README content are not collected. Wikipedia text is collected only when selected and saved with CC BY-SA attribution metadata.</p>
         </section>
       </div>
     </div>
   </main>
 
+  <!-- MathJax configuration (must appear before MathJax-script) -->
+  <script>
+    window.MathJax = {
+      loader: { load: ["[tex]/mhchem"] },
+      tex: {
+        packages: { "[+]": ["mhchem"] },
+        inlineMath: [["\\(", "\\)"]],
+        displayMath: [["\\[", "\\]"], ["$$", "$$"]]
+      },
+      options: {
+        skipHtmlTags: ["script", "noscript", "style", "textarea", "pre", "code"]
+      }
+    };
+  </script>
+  <script id="MathJax-script" defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+
   <script>
     "use strict";
+
+    function escapeHtml(text) {
+      return String(text)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    }
+
+    function decodeHtmlEntitiesBasic(str) {
+      return str
+        .replaceAll("&amp;", "&")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&quot;", '"')
+        .replaceAll("&#39;", "'");
+    }
+
+    function toSafeHref(rawUrl) {
+      try {
+        const parsed = new URL(rawUrl);
+        if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
+          return null;
+        }
+        return parsed.href;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    const mathJaxReady = new Promise(function (resolve) {
+      const script = document.getElementById("MathJax-script");
+      if (!script || (window.MathJax && typeof window.MathJax.typesetPromise === "function")) {
+        resolve();
+        return;
+      }
+      script.addEventListener("load", resolve, { once: true });
+      script.addEventListener("error", resolve, { once: true });
+    });
+
+    // Convert LaTeX itemize/enumerate environments into standard HTML lists so MathJax
+    // does not report "Unknown environment 'itemize'".
+    function normalizeLatexLists(input) {
+      const envRegex = /\\begin\{(itemize|enumerate)\}([\s\S]*?)\\end\{\1\}/g;
+      let current = input;
+      let prev;
+      do {
+        prev = current;
+        current = current.replace(envRegex, function (_full, envName, body) {
+          const tag = envName === "enumerate" ? "ol" : "ul";
+          const items = body
+            .split(/\\item\b/)
+            .slice(1)
+            .map(function (part) { return part.trim(); })
+            .filter(Boolean);
+          if (!items.length) {
+            return "";
+          }
+          const lis = items.map(function (itemText) {
+            return "<li>" + itemText + "</li>";
+          }).join("");
+          return "\n<" + tag + ">" + lis + "</" + tag + ">\n";
+        });
+      } while (current !== prev);
+      return current;
+    }
+
+    // Convert markdown bullet lines (- / * / + with optional indentation) into nested <ul><li>.
+    function renderBulletLists(htmlWithLineBreaks) {
+      const lines = htmlWithLineBreaks.split("\n");
+      const out = [];
+      // Stack entries: { indent: number, tag: "ul" }
+      const stack = [];
+
+      function closeToDepth(targetIndex) {
+        while (stack.length > targetIndex) {
+          const popped = stack.pop();
+          out.push("</" + popped.tag + "></li>");
+        }
+      }
+
+      for (const line of lines) {
+        // Match lines like "  - item" or "- item" (avoiding "---" horizontal rules)
+        const bulletMatch = line.match(/^( *)[-*+]\s+(?!---)(.+)$/);
+        if (!bulletMatch) {
+          closeToDepth(0);
+          out.push(line);
+          continue;
+        }
+
+        const indent = bulletMatch[1].length;
+        const itemContent = bulletMatch[2];
+
+        if (stack.length === 0) {
+          out.push("<ul><li>" + itemContent);
+          stack.push({ indent: indent, tag: "ul" });
+        } else if (indent > stack[stack.length - 1].indent) {
+          // Nested bullet inside the previous <li>
+          const lastOutIdx = out.length - 1;
+          if (lastOutIdx >= 0 && out[lastOutIdx].endsWith("</li>")) {
+            out[lastOutIdx] = out[lastOutIdx].slice(0, -5);
+          }
+          out.push("<ul><li>" + itemContent);
+          stack.push({ indent: indent, tag: "ul" });
+        } else {
+          // Close deeper or sibling <li>
+          while (stack.length > 1 && indent < stack[stack.length - 1].indent) {
+            const popped = stack.pop();
+            out.push("</" + popped.tag + "></li>");
+          }
+          out.push("</li><li>" + itemContent);
+          stack[stack.length - 1].indent = indent;
+        }
+      }
+
+      closeToDepth(0);
+      // Join non-list lines with "\n" (preserved via white-space: pre-wrap) and list tags directly
+      return out.join("\n").replace(/\n+(<\/?(?:ul|ol|li)>)\n*/g, "$1");
+    }
+
+    // Safely render RAG answer text without HTML injection while supporting:
+    // - Delimited math: $$...$$, \[...\], \(...\), and single-dollar $...$ (without breaking $5 / $10 currency)
+    // - LaTeX \begin{itemize}/\begin{enumerate}, \href{url}{text}, text macros, and bare math commands
+    // - Fenced code blocks, inline code, bullet lists, bold, italic, horizontal rules, and safe http/https links
+    function renderSafeAnswer(container, rawAnswer) {
+      const normalizedInput = normalizeLatexLists(typeof rawAnswer === "string" ? rawAnswer : "");
+      const mathTokenRegex = /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|(?<!\\)\$(?!\s)((?:\\.|[^$\\\n])+?)(?<!\s)(?<!\\)\$(?!\d))/g;
+      const bareLatexCmd = "\\\\(?:text|mathrm|mathbf|mathit|mathcal|mathbb|operatorname|ce|frac|dfrac|tfrac|sqrt|hat|bar|vec|tilde|dot|ddot|overline|underline|overset|underset|binom)\\s*(?:\\[[^\\]]*\\])?(?:\\{(?:[^{}]|\\{[^{}]*\\})*\\})+";
+      const bareLatexRegex = new RegExp(
+        bareLatexCmd + "(?:(?:[_^](?:\\{(?:[^{}]|\\{[^{}]*\\})*\\}|[A-Za-z0-9+-]))|" + bareLatexCmd + ")*",
+        "g"
+      );
+
+      function formatNonMathText(segment) {
+        const fencedRegex = /```[^\n]*\n([\s\S]*?)```/g;
+        let out = "";
+        let last = 0;
+
+        for (const match of segment.matchAll(fencedRegex)) {
+          const idx = match.index ?? 0;
+          out += formatInlineAndLines(segment.slice(last, idx));
+          out += "<pre><code>" + escapeHtml(match[1].replace(/\n$/, "")) + "</code></pre>";
+          last = idx + match[0].length;
+        }
+
+        out += formatInlineAndLines(segment.slice(last));
+        return out;
+      }
+
+      function formatInlineAndLines(chunk) {
+        let formatted = escapeHtml(chunk);
+
+        // Horizontal rule lines (--- or ***)
+        formatted = formatted.replace(/^(?:---+|[*]{3,})\s*$/gm, "<hr>");
+
+        // Protect inline code first so asterisks/backslashes inside code stay literal
+        const protectedTokens = [];
+        formatted = formatted.replace(/`([^`\n]+)`/g, function (_m, codeText) {
+          const token = "\u0000TOK" + protectedTokens.length + "\u0000";
+          protectedTokens.push("<code>" + codeText + "</code>");
+          return token;
+        });
+
+        // Convert LaTeX \href{URL}{Text} into safe link or plain fallback
+        formatted = formatted.replace(/\\href\{([^{}]+)\}\{([^{}]*)\}/g, function (_full, rawUrl, linkText) {
+          const decodedUrl = decodeHtmlEntitiesBasic(rawUrl).trim();
+          const safeHref = toSafeHref(decodedUrl);
+          if (!safeHref) {
+            return "\\href{" + rawUrl + "}{" + linkText + "}";
+          }
+          const token = "\u0000TOK" + protectedTokens.length + "\u0000";
+          protectedTokens.push(
+            '<a href="' + escapeHtml(safeHref) + '" target="_blank" rel="noopener noreferrer">' + linkText + "</a>"
+          );
+          return token;
+        });
+
+        // Convert LaTeX text-styling macros (\textbf, \textit, \emph, \underline, \texttt)
+        let prevFormatted;
+        do {
+          prevFormatted = formatted;
+          formatted = formatted
+            .replace(/\\textbf\{([^{}]*)\}/g, "<strong>$1</strong>")
+            .replace(/\\(?:textit|emph)\{([^{}]*)\}/g, "<em>$1</em>")
+            .replace(/\\underline\{([^{}]*)\}/g, "<u>$1</u>")
+            .replace(/\\texttt\{([^{}]*)\}/g, function (_m, codeText) {
+              const token = "\u0000TOK" + protectedTokens.length + "\u0000";
+              protectedTokens.push("<code>" + codeText + "</code>");
+              return token;
+            });
+        } while (formatted !== prevFormatted);
+
+        // Auto-wrap bare LaTeX math/chem commands like \text{NH}_3 or \frac{a}{b} so MathJax renders them
+        formatted = formatted.replace(bareLatexRegex, function (expr) {
+          const token = "\u0000TOK" + protectedTokens.length + "\u0000";
+          protectedTokens.push("\\(" + expr + "\\)");
+          return token;
+        });
+
+        // Bold (**...**) then Italic (*...*)
+        formatted = formatted.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
+        formatted = formatted.replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, "<em>$1</em>");
+
+        // Safe Markdown links [label](url)
+        formatted = formatted.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, function (_full, label, rawUrl) {
+          const decodedUrl = decodeHtmlEntitiesBasic(rawUrl);
+          const safeHref = toSafeHref(decodedUrl);
+          if (!safeHref) {
+            return "[" + label + "](" + rawUrl + ")";
+          }
+          return '<a href="' + escapeHtml(safeHref) + '" target="_blank" rel="noopener noreferrer">' + label + "</a>";
+        });
+
+        // Convert bullet lists into semantic <ul><li> elements
+        formatted = renderBulletLists(formatted);
+
+        // Restore protected tokens
+        formatted = formatted.replace(/\u0000TOK(\d+)\u0000/g, function (_m, idx) {
+          return protectedTokens[Number(idx)] || "";
+        });
+
+        return formatted;
+      }
+
+      let lastIndex = 0;
+      let html = "";
+
+      for (const match of normalizedInput.matchAll(mathTokenRegex)) {
+        const matchIndex = match.index ?? 0;
+        html += formatNonMathText(normalizedInput.slice(lastIndex, matchIndex));
+        // Convert single-dollar $...$ into \(...\) so currency like "$5 to $10" never triggers MathJax
+        const mathContent = match[2] !== undefined ? "\\(" + match[2] + "\\)" : match[0];
+        html += escapeHtml(mathContent);
+        lastIndex = matchIndex + match[0].length;
+      }
+
+      html += formatNonMathText(normalizedInput.slice(lastIndex));
+      container.innerHTML = html;
+    }
+
+    async function typesetMathSafely(element) {
+      if (!element) {
+        return;
+      }
+      await mathJaxReady;
+      const mj = window.MathJax;
+      if (!mj) {
+        return;
+      }
+      try {
+        if (mj.startup && mj.startup.promise) {
+          await mj.startup.promise;
+        }
+        if (typeof mj.typesetClear === "function") {
+          mj.typesetClear([element]);
+        }
+        if (typeof mj.typesetPromise === "function") {
+          await mj.typesetPromise([element]);
+        }
+      } catch (_) {
+        // Leave plain text / delimiters visible if MathJax fails to load or typeset.
+      }
+    }
 
     async function requestJson(url, options) {
       const response = await fetch(url, options);
@@ -303,20 +597,16 @@
     }
 
     function createSafeLink(url, text) {
-      try {
-        const parsedUrl = new URL(url);
-        if (!["http:", "https:"].includes(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password) {
-          return null;
-        }
-        const link = document.createElement("a");
-        link.href = parsedUrl.href;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        link.textContent = text;
-        return link;
-      } catch (_) {
+      const safeHref = toSafeHref(url);
+      if (!safeHref) {
         return null;
       }
+      const link = document.createElement("a");
+      link.href = safeHref;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = text;
+      return link;
     }
 
     async function checkHealth() {
@@ -335,6 +625,12 @@
       }
     }
 
+    const externalResearchToggle = document.getElementById("allow-external-research");
+    const externalResearchDetails = document.getElementById("external-research-details");
+    externalResearchToggle.addEventListener("change", function () {
+      externalResearchDetails.hidden = !externalResearchToggle.checked;
+    });
+
     document.getElementById("query-form").addEventListener("submit", async function (event) {
       event.preventDefault();
       const button = document.getElementById("query-button");
@@ -344,6 +640,7 @@
       const startedAt = performance.now();
       let serverElapsedMs = null;
       const researchEnabled = document.getElementById("allow-external-research").checked;
+      const modelKnowledgeEnabled = document.getElementById("allow-model-knowledge").checked;
       button.disabled = true;
       button.textContent = "Searching…";
       result.hidden = true;
@@ -366,13 +663,17 @@
             question: document.getElementById("question").value,
             docs_path: selectedFolder(folderControls[0]),
             k: Number(document.getElementById("result-count").value),
-            allow_external_research: document.getElementById("allow-external-research").checked
+            allow_external_research: researchEnabled,
+            allow_model_knowledge: modelKnowledgeEnabled
           })
         });
         if (typeof data.elapsed_ms === "number" && Number.isFinite(data.elapsed_ms)) {
           serverElapsedMs = data.elapsed_ms;
         }
-        document.getElementById("answer").textContent = data.answer || "";
+        const answerEl = document.getElementById("answer");
+        renderSafeAnswer(answerEl, data.answer || "");
+        await typesetMathSafely(answerEl);
+
         document.getElementById("provenance-notice").textContent =
           data.provenance_notice || "Evidence provenance was not reported.";
         document.getElementById("model").textContent = "Model: " + (data.model_used || "not reported");
@@ -480,7 +781,8 @@
           const title = document.createElement("strong");
           title.textContent = candidate.article_title || "Untitled work";
           const origin = document.createElement("span");
-          origin.textContent = "Discovered by " + (candidate.source || "metadata search");
+          origin.textContent = "Discovered by " + (candidate.source || "metadata search")
+            + " (CC0 applies to metadata, not necessarily this work)";
           item.append(title, origin);
           if (candidate.source_url) {
             const linkRow = document.createElement("span");
@@ -495,8 +797,13 @@
             item.append(authors);
           }
           const license = document.createElement("span");
-          license.textContent = "Work license reported by OpenAlex: " + (candidate.work_license || "unknown");
+          license.textContent = "Work-text license reported by OpenAlex: "
+            + (candidate.work_license || "unknown");
           item.append(license);
+          const note = document.createElement("span");
+          note.textContent = candidate.note
+            || "Metadata candidate only; linked work text was not fetched or used as answer evidence.";
+          item.append(note);
           candidateList.append(item);
         }
         candidateSection.hidden = candidates.length === 0;
@@ -614,7 +921,7 @@
             ? item.error
             : item.documents_collected === 0
               ? "No new documents; this topic may already be populated or no selected source matched."
-              : (data.dry_run ? "Would save to " : "Saved in ") + item.folder;
+              : (data.dry_run ? " Would save to " : " Saved in ") + item.folder;
           entry.append(title, folder);
           if (Array.isArray(item.warnings) && item.warnings.length) {
             const warnings = document.createElement("span");

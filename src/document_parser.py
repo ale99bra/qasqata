@@ -6,9 +6,10 @@ different document formats (PDF, TXT, DOCX, MD) with consistent interfaces.
 
 import io
 import json
+import os
 import re
 from abc import ABC, abstractmethod
-from typing import Optional, List, Dict, Union, BinaryIO, Any
+from typing import Optional, List, Dict, BinaryIO, Any
 
 
 # Type alias for supported document types
@@ -162,17 +163,24 @@ class DocxParser(BaseParser):
         except ImportError:
             raise ImportError("python-docx not installed. Run: pip install python-docx")
         
-        # Load DOCX from stream
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
+
         doc_bytes = stream.read()
         doc = docx.Document(io.BytesIO(doc_bytes))
-        
-        text_paragraphs = []
-        for para in doc.paragraphs:
-            text = para.text.strip()
-            if text:
-                text_paragraphs.append(text)
-        
-        content = "\n\n".join(text_paragraphs)
+        content_parts = []
+        for block in doc.iter_inner_content():
+            if isinstance(block, Paragraph):
+                text = block.text.strip()
+                if text:
+                    content_parts.append(text)
+            elif isinstance(block, Table):
+                for row in block.rows:
+                    cells = [cell.text.strip() for cell in row.cells]
+                    if any(cells):
+                        content_parts.append(" | ".join(cells))
+
+        content = "\n\n".join(content_parts)
         metadata = {
             'filename': os.path.basename(file_path),
             'original_filename': file_path.split('/')[-1].split('\\')[-1],
@@ -207,29 +215,8 @@ class RtfParser(BaseParser):
 
 def _parse_document(file_path: str) -> Document:
     """Parse a document based on its file extension."""
-    parser_map = {
-        '.txt': PlainTextParser,
-        '.md': MarkdownParser,
-        '.pdf': PDFParser,
-        '.docx': DocxParser,
-        '.rtf': RtfParser,
-    }
-    
-    ext = os.path.splitext(file_path)[1].lower()
-    
-    if ext not in parser_map:
-        raise ValueError(
-            f"Unsupported file type: {ext}. "
-            f"Supported types: {', '.join(parser_map.keys())}"
-        )
-    
-    parser_class = parser_map[ext]
     with open(file_path, "rb") as stream:
-        return parser_class(file_path).parse(file_path, stream)
-
-
-# Import os at function level to avoid circular imports or runtime errors
-import os
+        return get_parser(file_path).parse(file_path, stream)
 
 
 def parse_document(file_path: str) -> Document:
@@ -257,7 +244,20 @@ def parse_document(file_path: str) -> Document:
 
 def get_parser(file_path: str) -> BaseParser:
     """Get a parser instance for the given file type."""
-    return _parse_document.__code__  # Return class, not instance
+    parser_map = {
+        ".txt": PlainTextParser,
+        ".md": MarkdownParser,
+        ".pdf": PDFParser,
+        ".docx": DocxParser,
+        ".rtf": RtfParser,
+    }
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext not in parser_map:
+        raise ValueError(
+            f"Unsupported file type: {ext}. "
+            f"Supported types: {', '.join(parser_map)}"
+        )
+    return parser_map[ext]()
 
 
 # Export public API

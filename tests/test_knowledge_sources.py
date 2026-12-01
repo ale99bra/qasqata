@@ -4,11 +4,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from src.knowledge_sources import (
-    NASA_NTRS_API,
     WIKIDATA_API,
     WIKIPEDIA_API,
-    _ntrs_text_is_public_domain,
-    search_nasa_ntrs,
     search_openalex_metadata,
     search_public_sources,
     search_wikidata,
@@ -92,7 +89,7 @@ def test_wikidata_search_rejects_empty_or_oversized_queries():
         search_wikidata("x" * 121, UnusedFetcher())
 
 
-def test_wikipedia_search_extracts_an_article_title_from_a_question():
+def test_wikipedia_search_extracts_an_article_from_a_title_query():
     class FakeFetcher:
         def get(self, url, **_kwargs):
             assert url.startswith(WIKIPEDIA_API + "?")
@@ -115,10 +112,7 @@ def test_wikipedia_search_extracts_an_article_title_from_a_question():
                 }
             }).encode()
 
-    documents = search_wikipedia(
-        "When was Resident Evil Requiem released?",
-        FakeFetcher(),
-    )
+    documents = search_wikipedia("Resident Evil Requiem", FakeFetcher())
 
     assert documents[0]["content"] == "The game was released on a sourced date."
     metadata = documents[0]["metadata"]
@@ -130,6 +124,82 @@ def test_wikipedia_search_extracts_an_article_title_from_a_question():
     assert metadata["source_license"].startswith("CC BY-SA 4.0")
     assert metadata["license_url"] == "https://creativecommons.org/licenses/by-sa/4.0/"
     assert "action=history" in metadata["source_history_url"]
+
+
+def test_wikipedia_search_accepts_ranked_subject_title_from_longer_query():
+    search_queries = []
+
+    class FakeFetcher:
+        def get(self, url, **_kwargs):
+            params = parse_qs(urlparse(url).query)
+            search_query = params["gsrsearch"][0]
+            search_queries.append(search_query)
+            pages = []
+            if not search_query.startswith("intitle:"):
+                pages = [
+                    {
+                        "index": 4,
+                        "pageid": 4,
+                        "title": "Ammonia borane",
+                        "extract": "An unrelated compound.",
+                    },
+                    {
+                        "index": 2,
+                        "pageid": 2,
+                        "title": "Urea",
+                        "extract": "Another compound.",
+                    },
+                    {
+                        "index": 1,
+                        "pageid": 1,
+                        "title": "Ammonia",
+                        "extract": "A compound with formula NH3.",
+                    },
+                ]
+            return json.dumps({"query": {"pages": pages}}).encode()
+
+    documents = search_wikipedia("molecule of ammonia?", FakeFetcher())
+
+    assert search_queries == [
+        'intitle:"molecule of ammonia"',
+        "molecule of ammonia?",
+    ]
+    assert len(documents) == 1
+    assert documents[0]["metadata"]["article_title"] == "Ammonia"
+
+
+def test_wikipedia_search_filters_bad_title_matches_and_retries_full_query():
+    search_queries = []
+
+    class FakeFetcher:
+        def get(self, url, **_kwargs):
+            params = parse_qs(urlparse(url).query)
+            search_query = params["gsrsearch"][0]
+            search_queries.append(search_query)
+            if search_query.startswith("intitle:"):
+                page_title = "R2"
+                extract = "An unrelated page."
+            else:
+                page_title = "Retrieval-Augmented Generation II"
+                extract = "A retrieval augmented generation system."
+            return json.dumps({
+                "query": {
+                    "pages": [{
+                        "pageid": 456,
+                        "title": page_title,
+                        "fullurl": "https://en.wikipedia.org/wiki/Example",
+                        "extract": extract,
+                        "revisions": [{"revid": 654, "timestamp": "2026-11-26T00:00:00Z"}],
+                    }]
+                }
+            }).encode()
+
+    documents = search_wikipedia("RAG 2", FakeFetcher())
+
+    assert len(documents) == 1
+    assert search_queries == ['intitle:"RAG 2"', "RAG 2"]
+    assert documents[0]["metadata"]["article_title"] == "Retrieval-Augmented Generation II"
+    assert "retrieval augmented generation system" in documents[0]["content"]
 
 
 def test_wikipedia_api_errors_are_reported_instead_of_ignored():
@@ -155,80 +225,12 @@ def test_public_source_search_includes_wikipedia_text(monkeypatch):
         lambda *_args, **_kwargs: [{"content": "Wikipedia passage", "metadata": {"source": "Wikipedia"}}],
     )
     monkeypatch.setattr(sources, "search_wikidata", lambda *_args, **_kwargs: [])
-    monkeypatch.setattr(sources, "search_nasa_ntrs", lambda *_args, **_kwargs: ([], []))
     monkeypatch.setattr(sources, "search_openalex_metadata", lambda *_args, **_kwargs: [])
 
     result = search_public_sources("a topic", object())
 
     assert result["documents"][0]["metadata"]["source"] == "Wikipedia"
     assert result["warnings"] == []
-def test_nasa_text_is_fetched_only_with_explicit_government_rights():
-    eligible = {
-        "id": 42,
-        "title": "Public domain report",
-        "distribution": "PUBLIC",
-        "downloadsAvailable": True,
-        "copyright": {
-            "belongsToUsGov": True,
-            "containsThirdPartyMaterial": False,
-            "belongsToContractor": False,
-            "belongsToPublisher": False,
-            "determinationType": "GOV_PUBLIC_USE_PERMITTED",
-        },
-        "downloads": [{
-            "mimetype": "application/pdf",
-            "links": {"fulltext": "/api/citations/42/downloads/42.txt"},
-        }],
-        "authorAffiliations": [{
-            "meta": {"author": {"name": "A. Author"}},
-        }],
-    }
-    ineligible = {
-        **eligible,
-        "id": 43,
-        "title": "Unknown rights report",
-        "copyright": {**eligible["copyright"], "belongsToUsGov": False},
-        "downloads": [{
-            "links": {"fulltext": "/api/citations/43/downloads/43.txt"},
-        }],
-    }
-
-    class FakeFetcher:
-        def __init__(self):
-            self.downloads = []
-
-        def get(self, url, **_kwargs):
-            if url.startswith(NASA_NTRS_API):
-                return json.dumps({"results": [ineligible, eligible]}).encode()
-            self.downloads.append(url)
-            return b"Report body about stellar evolution."
-
-    fetcher = FakeFetcher()
-    documents, warnings = search_nasa_ntrs("stellar evolution", fetcher, limit=1)
-
-    assert len(documents) == 1
-    assert "Report body" in documents[0]["content"]
-    assert documents[0]["metadata"]["source_license"].startswith("U.S. Government work")
-    assert documents[0]["metadata"]["authors"] == ["A. Author"]
-    assert fetcher.downloads == [
-        "https://ntrs.nasa.gov/api/citations/42/downloads/42.txt"
-    ]
-    assert warnings
-
-
-def test_nasa_rights_gate_fails_closed_for_missing_or_third_party_rights():
-    assert not _ntrs_text_is_public_domain({})
-    assert not _ntrs_text_is_public_domain({
-        "copyright": {
-            "belongsToUsGov": True,
-            "containsThirdPartyMaterial": True,
-            "belongsToContractor": False,
-            "belongsToPublisher": False,
-            "determinationType": "GOV_PUBLIC_USE_PERMITTED",
-        },
-        "distribution": "PUBLIC",
-        "downloadsAvailable": True,
-    })
 
 
 def test_openalex_returns_metadata_only_and_does_not_expose_abstract_text():
@@ -255,8 +257,14 @@ def test_openalex_returns_metadata_only_and_does_not_expose_abstract_text():
     candidates = search_openalex_metadata("stellar evolution", FakeFetcher())
 
     assert candidates[0]["article_title"] == "A research paper"
+    assert candidates[0]["source"] == "OpenAlex bibliographic metadata"
+    assert candidates[0]["metadata_license"] == "CC0-1.0"
+    assert candidates[0]["source_license"] == "CC0-1.0 (OpenAlex metadata only)"
     assert candidates[0]["source_url"] == "https://example.test/paper"
     assert candidates[0]["work_license"] == "cc-by"
+    assert candidates[0]["note"] == (
+        "Metadata only; the linked work's text was not fetched or used."
+    )
     assert "abstract" not in candidates[0]
     assert "content" not in candidates[0]
 
