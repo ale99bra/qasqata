@@ -9,10 +9,20 @@ fallback. Embeddings use the configured Sentence Transformers model locally.
 
 1. Create and activate a project virtual environment, then install dependencies:
 
+    #### PowerShell
+
    ```powershell
    py -3.12 -m venv .venv
    .\.venv\Scripts\Activate.ps1
    python -m pip install -r requirements.txt
+   ```
+
+    #### Bash
+
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
    ```
 
 2. Copy `.env.example` to `.env` and adjust the Ollama host/model if needed.
@@ -31,7 +41,7 @@ fallback. Embeddings use the configured Sentence Transformers model locally.
    uvicorn api.main:app --reload
    ```
 
-   Alternatively, run `python api\main.py` to start it without reload.
+   Alternatively, run `python api/main.py` to start it without reload.
 
 The first indexing/query operation downloads the embedding model if it is not
 already cached locally.
@@ -40,63 +50,170 @@ already cached locally.
 
 Run the test suite from the project root:
 
+#### PowerShell
+
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
+#### Bash
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
 GitHub Actions runs the same test suite on pushes and pull requests.
+
+## Retrieval evaluation
+
+Run the curated retrieval benchmark against the configured embedding model:
+
+#### PowerShell
+
+```powershell
+.\.venv\Scripts\python.exe evaluate_retrieval.py --k 3
+```
+#### Bash
+
+```bash
+.venv/bin/python evaluate_retrieval.py --k 3
+```
+
+The versioned fixture in `tests/fixtures/retrieval_eval.json` contains
+multi-sentence documents (including documents that produce multiple chunks),
+closely related distractors, multi-document questions, graded relevance, and
+unanswerable questions. Legacy cases containing only `relevant_document_ids`
+remain supported and are treated as binary relevance. You can point to another
+compatible fixture with `--dataset path\to\fixture.json`.
+
+The report includes:
+
+- **Recall@k**: fraction of relevant documents retrieved in the top k.
+- **MRR@k**: reciprocal rank of the first relevant document, averaged over
+  answerable questions.
+- **Precision@k**: relevant results divided by k (even if fewer than k unique
+  documents were returned).
+- **HitRate@k / Success@k**: fraction of answerable questions with at least one
+  relevant result in the top k.
+- **NDCG@k**: rank-sensitive gain using grades 0, 1, and 2, with gain
+  $2^{grade} - 1$; legacy ID lists use grade 1.
+- **No-match accuracy**: fraction of unanswerable questions for which no
+  retrieved chunk clears the pipeline's local-evidence similarity threshold.
+- **Retrieval latency p50/p95**: nearest-rank percentiles measured around
+  retrieval only; embedding-model startup and generation are excluded.
+
+Ranking metrics are macro-averaged over answerable questions. No-match accuracy
+is calculated only over unanswerable questions; each group count appears in the
+report. The evaluation writes synthetic text files under a Python temporary
+directory, creates a fresh in-memory index, and removes those files at the end.
+It does not read, overwrite, or index the persistent `documents/` corpus.
+
+To additionally exercise answer generation and citation handling:
+
+#### PowerShell
+
+```powershell
+.\.venv\Scripts\python.exe evaluate_retrieval.py --k 3 --with-generation
+```
+
+#### Bash
+
+```bash
+.venv/bin/python evaluate_retrieval.py --k 3 --with-generation
+```
+
+This opt-in mode uses the configured provider and model. Keep Ollama selected
+for local-only evaluation. If `LLM_PROVIDER=openai` is explicitly configured,
+benchmark prompts and synthetic passages are sent to OpenAI and may incur
+charges. External research and model-only answers are explicitly disabled.
+Generation output separates deterministic application checks (abstention when
+there is no usable context and whether citation references are rendered) from
+heuristics (answer/context token overlap, abstention phrase detection, and
+inline URL/citation-marker detection). Token overlap is not proof of factual
+grounding, and the configured LLM is not used as a judge.
+
+This small, curated local benchmark is a reproducible diagnostic baseline, not
+a quality guarantee, CI threshold, or substitute for evaluation on
+representative, rights-cleared application data. It measures retrieval against
+the fixture's labels; it does not establish answer correctness, citation
+entailment, resistance to every hard negative, production latency, or
+generalization to arbitrary topics. Results depend on the embedding model,
+chunking, dependencies, and hardware. The first run may download the configured
+embedding model if it is not cached.
 
 ## Browser interface
 
-Open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) after starting the API.
-Ask questions against `documents/` or a company/topic subfolder; responses show
-the answer, model, source file, page when available, similarity score, and
-elapsed query time. Folder pickers list existing document folders; custom paths
-remain available for new upload destinations.
-Answers require cited evidence by default. A separate, unchecked option allows
-the selected model to answer from its general knowledge only when no usable
-source text is found. Such answers are labeled as unverified and may be
-inaccurate or outdated; this is not a reliable confidence check. If OpenAI is
-configured, the query is sent to OpenAI and may incur an API charge.
-Collected Markdown references also show the source name, article title, and
-clickable original URL when those fields are available.
-The optional “Search approved public sources” checkbox is off by default. When
-enabled, unrelated/weak local matches are discarded and the system searches
-Wikipedia, Wikidata, and OpenAlex; for relevant local passages, the LLM judges
-whether more evidence is needed. Wikipedia article text is generally available
-under CC BY-SA 4.0; the interface provides article, revision-history, and
-license links. Page-specific notices, third-party exceptions, and share-alike
-obligations may apply. Enabling external research explicitly opts into these
-public sources for that query. Query-time results are not saved automatically.
-If the first search returns no usable text, the configured model
-may make one additional, short query-rewrite call and retry once. The rewritten
-query is only used to locate sources; answers still require cited source text.
-With `LLM_PROVIDER=openai`, this fallback may incur an additional API charge.
-OpenAlex can also return bibliographic metadata as research leads. That
-metadata is labeled separately and is never treated as evidence; linked work
-text is not fetched, and each work's license may be unknown.
-Each query response also states whether external research was fetched, whether
-local passages were retrieved, and that rights in local files are not verified
-by the system. This is a provenance notice, not a legal-liability waiver.
-Upload supported files to a folder under `documents/` and see the indexed chunk
-count. The “Populate general knowledge” form accepts comma-separated topics,
-article count, and source choices. Wikipedia collection is opt-in and stores
-plain text with revision, contributor-history, attribution, and license metadata.
-The UI renders sources separately from the answer; terminal/API clients can use
-the `answer_with_sources` field. Collection starts in dry-run mode so you can
-preview before saving; uncheck the option to write into
-`documents/general_knowledge/<topic>/`. Collections use public sources and may
-take a little while.
+Open [`http://127.0.0.1:8000/`](http://127.0.0.1:8000/) after starting the API.
+
+The interface lets you:
+- Ask questions against `documents/` or a company/topic subfolder; responses show the answer, model, source file, page when available, similarity score, and elapsed query time.
+- Navigate folder pickers that list existing document folders; custom paths remain available for new upload destinations.
+- Toggle options in the form to enable/disable features like public source search and general knowledge fallback.
+
+#### Default Answering Behavior
+
+By default, **answers require cited evidence** from local or external sources. If no usable source text is found, the system abstains and shows a message explaining that it could not locate sufficient evidence. This is distinct from model-only fallback behavior.
+
+#### Public Sources Search
+
+- The optional **"Search approved public sources"** checkbox is off by default.
+- When enabled, unrelated or weak local matches are discarded and the system searches:
+  - **Wikipedia** (CC BY-SA 4.0), providing article text, revision history, attribution links, and license information.
+  - **Wikidata**, providing structured facts under CC0 data dedication.
+  - **OpenAlex**, returning bibliographic metadata as research leads (metadata-only; linked work text is not fetched).
+- For relevant local passages, the LLM judges whether more evidence is needed before relying on external sources.
+- Query-time results are ephemeral and not saved automatically.
+
+#### General Knowledge Collection
+
+- The **"Populate general knowledge"** form accepts comma-separated public topics (e.g., `stellar evolution`, `astronomy`) and a document limit per topic.
+- **Default sources**: Wikidata and Wikipedia. Choose `wikidata` alone to exclude Wikipedia.
+- Collected Markdown references show the source name, article title, and clickable original URL when available.
+- Collection starts in dry-run mode; uncheck the option to write into `documents/general_knowledge/<topic>/`.
+- The UI renders sources separately from answer text; terminal/API clients use the [`answer_with_sources`](#api) field.
+
+#### Important Notices
+
+> ⚠️ **API Charges**: If `LLM_PROVIDER=openai` is configured, queries may be sent to OpenAI and may incur charges. This applies when:
+> - The model fallback feature is enabled (see below), or
+> - Public source search rewrites a query and the rewrite costs an API call.
+
+> ⚠️ **Unverified Model-Only Answers**: A separate option (explicitly off by default) allows the selected model to answer from its general knowledge when no source text is found. Such answers are labeled as **unverified** and may be inaccurate or outdated. Do not treat the model's confidence as verification.
+
+> ℹ️ **Rights Disclaimer**: The system does not verify rights in local files. This is a provenance notice, not a legal-liability waiver. Review cited sources and their terms before reuse or redistribution. Public availability is not itself a content license. GitHub READMEs, arbitrary URLs, and generic web pages are not saved.
+
+#### File Upload
+
+Upload supported files (`.pdf`, `.txt`, `.md`, `.docx`, `.rtf`) to a folder under `documents/` and see the indexed chunk count in the response.
+
+#### Query Response Structure
+
+Each query returns:
+- The answer text
+- Local source paths/page numbers
+- External source metadata and rights information (when used)
+- Similarity scores
+- The selected model name
 
 ## API
 
 Check the selected backend:
 
+#### PowerShell
+
 ```powershell
 curl.exe http://127.0.0.1:8000/health
 ```
 
+#### Bash
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
 Ask a question (the `docs_path` must be `documents/` or a subdirectory):
+
+#### PowerShell
 
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/query `
@@ -104,8 +221,18 @@ curl.exe -X POST http://127.0.0.1:8000/query `
   -d '{"question":"What does this company do?","docs_path":"documents/company_name"}'
 ```
 
+#### Bash
+
+```bash
+curl -X POST http://127.0.0.1:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What does this company do?","docs_path":"documents/company_name"}'
+```
+
 For a terminal-friendly answer with formatted references, use
 `answer_with_sources` from the JSON response:
+
+#### PowerShell
 
 ```powershell
 $result = Invoke-RestMethod -Uri "http://127.0.0.1:8000/query" `
@@ -114,7 +241,23 @@ $result = Invoke-RestMethod -Uri "http://127.0.0.1:8000/query" `
 $result.answer_with_sources
 ```
 
+#### Bash
+
+```bash
+curl -s http://127.0.0.1:8000/query \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What does this company do?","docs_path":"documents/company_name"}' | python3 -m json.tool
+# Or with jq for JSONP-style response:
+# curl -s http://127.0.0.1:8000/query \
+#   -X POST \
+#   -H "Content-Type: application/json" \
+#   -d '{"question":"What does this company do?","docs_path":"documents/company_name"}' | jq '.answer_with_sources'
+```
+
 For an explicit per-query public-source search opt-in:
+
+#### PowerShell
 
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/query `
@@ -122,8 +265,18 @@ curl.exe -X POST http://127.0.0.1:8000/query `
   -d '{"question":"What is stellar evolution?","docs_path":"documents/general_knowledge","allow_external_research":true}'
 ```
 
+#### Bash
+
+```bash
+curl -X POST http://127.0.0.1:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is stellar evolution?","docs_path":"documents/general_knowledge","allow_external_research":true}'
+```
+
 For an explicit opt-in to a model-only fallback when no usable source text is
 found (independent of public-source search):
+
+#### PowerShell
 
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/query `
@@ -131,22 +284,36 @@ curl.exe -X POST http://127.0.0.1:8000/query `
   -d '{"question":"What is 2 + 2?","docs_path":"documents/general_knowledge","allow_model_knowledge":true}'
 ```
 
+#### Bash
+
+```bash
+curl -X POST http://127.0.0.1:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is 2 + 2?","docs_path":"documents/general_knowledge","allow_model_knowledge":true}'
+```
+
 The application filters local passages using a similarity relevance gate. If
 none are relevant, it searches directly; otherwise, the model may request a
-bounded search if local evidence is incomplete. When enabled, Wikipedia text
-is included with its article, contributor-history, revision, and license
-references; Wikidata uses its CC0 data, and OpenAlex is metadata-only. The
-application, not the model, enforces source selection and attribution. If
-the initial external search returns no text, the configured model can rewrite
-the search query once and retry; it cannot provide answer facts by itself. This
-fallback may make an additional API call with the OpenAI provider. Results are
-ephemeral for that answer; `/query` never writes them to disk. The separate
-`allow_model_knowledge` option permits an unverified answer only if no source
-text is available after retrieval and any enabled external search. The
-application labels that response as model knowledge and does not add citations.
+bounded search if local evidence is incomplete. When enabled, external search
+can use Wikipedia text, Wikidata facts, and OpenAlex metadata. Wikipedia
+references include article, contributor-history, revision, and license links;
+Wikidata uses CC0 data, and OpenAlex is metadata-only. If the initial external
+search returns no text, the configured model can rewrite the search query once
+and retry. That call only creates a search query; it does not supply answer
+facts, and it may incur an additional OpenAI API charge. Results are ephemeral;
+`/query` never writes them to disk.
+
+By default, the application answers only from citable local or external source
+text and abstains if no suitable evidence is found. The separate
+`allow_model_knowledge` option is **off by default** and permits an unverified
+model-only answer only when no source text is available after retrieval and any
+enabled external search. Such answers are labeled as not source-verified and
+have no citations. Do not treat the model's own confidence as verification.
 
 Upload one or more files using the same multipart `file` field. The optional
 `directory` field selects a subdirectory under `documents/`:
+
+#### PowerShell
 
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/upload `
@@ -154,40 +321,72 @@ curl.exe -X POST http://127.0.0.1:8000/upload `
   -F "directory=documents/company_name"
 ```
 
+#### Bash
+
+```bash
+curl -X POST http://127.0.0.1:8000/upload \
+  -F "file=@company_info.pdf" \
+  -F "directory=documents/company_name"
+```
+
 Collect general-knowledge articles through the API. Dry-run is on by default;
 set it to `false` to save files:
+
+#### PowerShell
 
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/collect `
   -H "Content-Type: application/json" `
-  -d '{"topics":["stellar evolution"],"num_articles":2,"sources":["wikidata"],"dry_run":true}'
+  -d '{"topics":["stellar evolution"],"num_articles":2,"sources":["wikidata","wikipedia"],"dry_run":true}'
+```
+
+#### Bash
+
+```bash
+curl -X POST http://127.0.0.1:8000/collect \
+  -H "Content-Type: application/json" \
+  -d '{"topics":["stellar evolution"],"num_articles":2,"sources":["wikidata","wikipedia"],"dry_run":true}'
 ```
 
 Queries return an answer, local source paths/page numbers, external source
 metadata and rights information when used, similarity scores, and the selected
-model. Answers require citable local or external source text: if no suitable
-evidence is available, the system abstains rather than answering from the
-model's general knowledge. The UI displays references separately from answer
-text, and `/query` also returns `answer_with_sources` for terminal consumers.
+model. With model-knowledge answers disabled (the default), answers require
+citable local or external source text and abstain if no suitable evidence is
+available. Enabling `allow_model_knowledge` permits a clearly labeled,
+uncited model-only answer only when source retrieval provides no usable text.
+The UI displays references separately from answer text, and `/query` also
+returns `answer_with_sources` for terminal consumers.
 The application formats references from retrieved metadata; this does not
 independently verify every claim or guarantee legal compliance. Review cited
 sources and their terms.
 
 ## Populate general knowledge
 
-`populate_general_knowledge.py` defaults to Wikidata:
+`populate_general_knowledge.py` defaults to Wikidata and Wikipedia. Use
+`--sources wikidata` to exclude Wikipedia. The CLI writes files by default, so
+use `--dry-run` to preview safely:
+
+#### PowerShell
 
 ```powershell
 python populate_general_knowledge.py --topic "stellar evolution" --num-articles 3 --dry-run
-python populate_general_knowledge.py --topics astronomy,physics --sources wikidata
-python populate_general_knowledge.py --topic "stellar evolution" --sources wikipedia --dry-run
+python populate_general_knowledge.py --topics astronomy,physics --dry-run
+python populate_general_knowledge.py --topic "stellar evolution" --sources wikidata
+```
+
+#### Bash
+
+```bash
+.venv/bin/python populate_general_knowledge.py --topic "stellar evolution" --num-articles 3 --dry-run
+.venv/bin/python populate_general_knowledge.py --topics astronomy,physics --dry-run
+.venv/bin/python populate_general_knowledge.py --topic "stellar evolution" --sources wikidata
 ```
 
 Wikidata contributes structured entity descriptions and selected statements
 under its CC0 data dedication, with entity and statement-reference URLs.
 
-Wikipedia can be explicitly selected for persistent text collection. The
-collector saves text-only extracts with the article URL, exact revision ID and
+Wikipedia is included by default for persistent text collection. The collector
+saves text-only extracts with the article URL, exact revision ID and
 timestamp, revision/history links, attribution, and CC BY-SA 4.0 license link.
 Multiple selected sources are collected together and their results are
 interleaved as evenly as available within the per-topic document limit; for

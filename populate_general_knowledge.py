@@ -5,11 +5,11 @@ Quick start (from the project root):
     python populate_general_knowledge.py --topic "stellar evolution" --num-articles 2
     python populate_general_knowledge.py --topics astronomy,physics --dry-run
 
-The default output is documents/general_knowledge/<topic-slug>/. Sources include
-CC0 structured facts from Wikidata, optionally selected Wikipedia text under
-CC BY-SA 4.0 with revision attribution. Arbitrary URLs and items with unknown
-rights are not saved. Existing topic folders are skipped unless --append is
-specified. --dry-run previews results but never writes files.
+The default output is documents/general_knowledge/<topic-slug>/. Wikidata
+structured facts and Wikipedia text under CC BY-SA 4.0 are selected by default;
+use --sources wikidata to exclude Wikipedia. Arbitrary URLs and items with
+unknown rights are not saved. Existing topic folders are skipped unless
+--append is specified. --dry-run previews results but never writes files.
 
 Use this utility only for general public reference topics; do not collect
 personal or sensitive information. Saved documents retain source attribution
@@ -637,8 +637,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--num-articles", type=int, default=3, help="Maximum documents per topic (default: 3).")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR, help="Root output directory.")
     parser.add_argument(
-        "--sources", default="wikidata",
-        help="Collectors: wikidata,wikipedia (default: wikidata).",
+        "--sources", default="wikidata,wikipedia",
+        help="Collectors: wikidata,wikipedia (default: both).",
     )
     parser.add_argument("--dry-run", action="store_true", help="Fetch and preview without writing files.")
     parser.add_argument("--append", action="store_true", help="Add documents even when the topic folder is populated.")

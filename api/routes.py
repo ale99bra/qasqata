@@ -40,7 +40,7 @@ class CollectionRequest(BaseModel):
     topics: List[str] = Field(min_length=1, max_length=10)
     num_articles: int = Field(default=3, ge=1, le=10)
     sources: List[Literal["wikidata", "wikipedia"]] = Field(
-        default_factory=lambda: ["wikidata"],
+        default_factory=lambda: ["wikidata", "wikipedia"],
         min_length=1,
     )
     dry_run: bool = True

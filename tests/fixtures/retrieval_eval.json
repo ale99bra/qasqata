@@ -1,0 +1,169 @@
+{
+  "schema_version": 2,
+  "name": "general-topics-v2",
+  "documents": [
+    {
+      "id": "photosynthesis",
+      "content": "Photosynthesis is the process by which plants, algae, and some bacteria convert light energy into chemical energy. In green plants, chlorophyll in chloroplasts absorbs light. The light-dependent reactions split water molecules, releasing oxygen and producing energy-carrying compounds. The Calvin cycle uses that energy to fix carbon dioxide into carbohydrates. The overall process uses carbon dioxide and water to make sugars, with oxygen released as a by-product. Photosynthesis therefore stores some captured solar energy in chemical bonds. Its rate can depend on light intensity, carbon dioxide concentration, water availability, temperature, and the plant's biology. Photosynthetic organisms form the base of many food webs and contribute substantially to Earth's oxygen cycle."
+    },
+    {
+      "id": "cellular-respiration",
+      "content": "Cellular respiration is a set of metabolic reactions by which cells release usable energy from molecules such as glucose. In aerobic respiration, glucose is oxidized using oxygen, and the products include carbon dioxide and water. Cells capture some of the released energy in ATP, which can power cellular work. Glycolysis begins the breakdown of glucose in the cytoplasm; further reactions in eukaryotic cells occur mainly in mitochondria. The process is not simply the reverse of photosynthesis: the pathways, enzymes, and energy transfers differ. Plants perform cellular respiration as well as photosynthesis. Photosynthesis can build sugars from carbon dioxide and water, while respiration can use sugars and oxygen to release energy and return carbon dioxide and water to the environment."
+    },
+    {
+      "id": "ammonia",
+      "content": "Ammonia is a compound of nitrogen and hydrogen with the chemical formula NH3. Each ammonia molecule has one nitrogen atom bonded to three hydrogen atoms, arranged in a trigonal-pyramidal shape. Ammonia is a colorless gas with a pungent odor at ordinary conditions. It dissolves readily in water and is an important source of nitrogen for fertilizers and chemical manufacturing. The formula NH3 distinguishes ammonia from ammonium, the positively charged ion NH4+. Industrial ammonia production commonly uses nitrogen and hydrogen as reactants."
+    },
+    {
+      "id": "nuclear-fusion",
+      "content": "Nuclear fusion joins two or more light atomic nuclei to form a heavier nucleus. In many fusion reactions, the products have less total mass than the starting nuclei; the difference is released as energy according to mass-energy equivalence. Fusion powers stars, where high temperatures and pressures allow nuclei to overcome their electrical repulsion. In the Sun, a chain of reactions ultimately converts hydrogen into helium and releases energy that travels outward as radiation and heat. On Earth, researchers study controlled fusion using magnetic confinement and laser-driven inertial confinement. Fusion is different from fission: fusion combines nuclei, while fission splits a heavy nucleus. Achieving sustained net energy in a practical power plant remains an engineering challenge."
+    },
+    {
+      "id": "nuclear-fission",
+      "content": "Nuclear fission is a nuclear reaction in which a heavy atomic nucleus splits into two or more lighter nuclei. The reaction can release energy and additional neutrons. In a fission reactor, a controlled chain reaction produces heat, which is used to generate steam and drive a turbine. Uranium-235 and plutonium-239 are examples of fissile isotopes used in some reactor designs. Fission is distinct from nuclear fusion, in which light nuclei combine. Both processes involve changes in nuclear binding energy and can release substantial energy, but their fuels, reaction conditions, products, and engineering challenges differ. A fission chain reaction can be sustained when enough neutrons from one set of reactions trigger later fissions."
+    },
+    {
+      "id": "roman-empire",
+      "content": "The Roman Empire was an ancient state centered on the city of Rome. Over centuries it governed territories around the Mediterranean, including regions of Europe, North Africa, and western Asia. Its institutions changed over time, and its political history included emperors, armies, provincial administrations, and shifting borders. Roman law, roads, architecture, language, and urban infrastructure influenced later societies. The empire's history is distinct from the French Revolution, a much later political upheaval that began in 1789. Roman expansion and governance were not a single unchanging system; the empire's administration and territorial reach varied across periods. Historians distinguish the earlier Roman Republic from the later imperial system."
+    },
+    {
+      "id": "french-revolution",
+      "content": "The French Revolution was a period of political and social upheaval in France beginning in 1789. It challenged the monarchy and transformed French institutions, society, and political ideas. Causes included financial strain, unequal social privileges, food scarcity, and disputes over political representation. Events included the calling of the Estates-General, the fall of the Bastille, the abolition of feudal privileges, and the establishment of a republic. The revolution passed through several phases and forms of government before Napoleon Bonaparte rose to power. It is not the same event as ancient Roman political change, though writers and revolutionaries sometimes invoked Roman history as an example. The period is conventionally dated from 1789 into the late 1790s."
+    },
+    {
+      "id": "bayes-theorem",
+      "content": "Bayes' theorem describes how to update a probability when new evidence is observed. In one common form, the posterior probability of a hypothesis given evidence equals the likelihood of the evidence under that hypothesis multiplied by the prior probability, divided by the probability of the evidence. The prior represents belief before considering the new evidence; the likelihood describes how expected the evidence would be if the hypothesis were true; and the posterior is the updated probability. Bayes' theorem is used in statistics, diagnosis, machine learning, and decision analysis. Its result depends on the chosen hypothesis, prior assumptions, and evidence model. A probability update is not automatically reliable if those inputs are poorly specified or the evidence is dependent in a way the model ignores."
+    },
+    {
+      "id": "probability-basics",
+      "content": "Probability is a numerical way to represent uncertainty about outcomes, commonly using values from zero to one. A probability distribution assigns probabilities to possible outcomes, while conditional probability describes the chance of an event given that another event occurred. Statistical reasoning can use evidence to revise estimates, but the meaning of an estimate depends on the model and assumptions. Bayes' theorem is one rule for relating conditional probabilities and updating a prior with a likelihood. Other probability topics include independence, mutually exclusive events, expected value, and sampling variation. These concepts support statistical analysis but do not by themselves determine which prior or likelihood is appropriate for a particular real-world question."
+    },
+    {
+      "id": "sql-index",
+      "content": "A database index is an auxiliary data structure that helps a database locate rows without scanning every row in a table. A SQL query can use an index to find records matching a filter or ordering more efficiently, depending on the query plan and index design. B-tree indexes are common for equality and range searches; other index types support specialized data. Indexes consume storage and must be maintained as rows are inserted, updated, or deleted, so adding every possible index can slow writes and increase resource use. A database optimizer chooses whether an index is useful for a query. An index can improve lookup speed but does not guarantee that every query becomes faster."
+    },
+    {
+      "id": "hash-table",
+      "content": "A hash table stores key-value entries by applying a hash function to each key and using the result to select a storage location. Hash tables can provide fast average-case lookup, insertion, and deletion when keys are distributed well and collisions are handled appropriately. They are a general data structure used in programming languages and many systems. A hash table is not the same thing as a SQL database index, even though database systems may use hash-based indexes for particular operations. Hash indexes are generally suited to equality comparisons rather than ordered range queries. Performance depends on implementation, collision strategy, resizing, and workload."
+    },
+    {
+      "id": "wind-energy",
+      "content": "A wind turbine converts kinetic energy from moving air into mechanical rotation and then electrical energy. The wind turns blades connected to a rotor; a generator converts rotational motion into electricity. Turbine output depends on wind speed, air density, rotor size, equipment design, and operating conditions. Wind farms connect multiple turbines to electrical infrastructure, and their output varies as weather changes. Wind power is a renewable electricity source, but projects also require suitable sites, grid connections, maintenance, and consideration of environmental and community impacts. A turbine extracts energy from moving air; it does not create energy from nothing."
+    },
+    {
+      "id": "solar-energy",
+      "content": "Solar photovoltaic cells convert light into electrical energy through semiconductor materials. Multiple cells are assembled into modules and panels, and inverters convert the resulting electrical output into a form suitable for many devices or the grid. Solar generation depends on sunlight, panel orientation, weather, shading, and system design. Solar thermal systems instead collect heat from sunlight for heating or power generation. Like wind power, solar energy is renewable, but the technologies capture different natural energy flows. A photovoltaic panel uses light, whereas a wind turbine uses moving air to rotate a generator."
+    }
+  ],
+  "queries": [
+    {
+      "query": "Which gas do plants absorb to build sugars through photosynthesis?",
+      "answerable": true,
+      "relevant_document_ids": ["photosynthesis"],
+      "relevance_grades": {
+        "photosynthesis": 2,
+        "cellular-respiration": 0
+      },
+      "category": "paraphrase-hard-negative"
+    },
+    {
+      "query": "How do cells use oxygen to release energy from glucose, and what are the products?",
+      "answerable": true,
+      "relevant_document_ids": ["cellular-respiration", "photosynthesis"],
+      "relevance_grades": {
+        "cellular-respiration": 2,
+        "photosynthesis": 1
+      },
+      "category": "graded-near-topic"
+    },
+    {
+      "query": "What is ammonia's formula, and how many nitrogen and hydrogen atoms are in one molecule?",
+      "relevant_document_ids": ["ammonia"],
+      "category": "legacy-binary-label"
+    },
+    {
+      "query": "How do stars release energy by combining nuclei, unlike a reactor that splits them?",
+      "answerable": true,
+      "relevant_document_ids": ["nuclear-fusion", "nuclear-fission"],
+      "relevance_grades": {
+        "nuclear-fusion": 2,
+        "nuclear-fission": 1
+      },
+      "category": "hard-negative"
+    },
+    {
+      "query": "What state was centered on Rome and governed territories around the Mediterranean?",
+      "answerable": true,
+      "relevant_document_ids": ["roman-empire"],
+      "relevance_grades": {
+        "roman-empire": 2,
+        "french-revolution": 0
+      },
+      "category": "paraphrase-hard-negative"
+    },
+    {
+      "query": "Contrast the ancient state centered on Rome with the French upheaval that began in 1789.",
+      "answerable": true,
+      "relevant_document_ids": ["roman-empire", "french-revolution"],
+      "relevance_grades": {
+        "roman-empire": 2,
+        "french-revolution": 2
+      },
+      "category": "multi-document"
+    },
+    {
+      "query": "How does Bayes' theorem use a prior and likelihood to update a probability?",
+      "answerable": true,
+      "relevant_document_ids": ["bayes-theorem", "probability-basics"],
+      "relevance_grades": {
+        "bayes-theorem": 2,
+        "probability-basics": 1
+      },
+      "category": "graded-near-topic"
+    },
+    {
+      "query": "A plant makes sugar using light; which process can then use that sugar and oxygen to release cellular energy?",
+      "answerable": true,
+      "relevant_document_ids": ["photosynthesis", "cellular-respiration"],
+      "relevance_grades": {
+        "photosynthesis": 2,
+        "cellular-respiration": 2
+      },
+      "category": "multi-hop"
+    },
+    {
+      "query": "What data structure can help a SQL query find filtered rows without scanning a whole table?",
+      "answerable": true,
+      "relevant_document_ids": ["sql-index", "hash-table"],
+      "relevance_grades": {
+        "sql-index": 2,
+        "hash-table": 1
+      },
+      "category": "graded-near-topic"
+    },
+    {
+      "query": "Which renewable device uses moving air rather than sunlight to generate electricity?",
+      "answerable": true,
+      "relevant_document_ids": ["wind-energy", "solar-energy"],
+      "relevance_grades": {
+        "wind-energy": 2,
+        "solar-energy": 1
+      },
+      "category": "hard-negative"
+    },
+    {
+      "query": "What is my current home address?",
+      "answerable": false,
+      "relevant_document_ids": [],
+      "relevance_grades": {},
+      "category": "unanswerable-personal"
+    },
+    {
+      "query": "Who won the 2026 Nobel Prize in Chemistry?",
+      "answerable": false,
+      "relevant_document_ids": [],
+      "relevance_grades": {},
+      "category": "unanswerable-current"
+    }
+  ]
+}

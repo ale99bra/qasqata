@@ -122,8 +122,7 @@
           <textarea id="question" name="question" required placeholder="What does this company do?"></textarea>
           <label for="docs-path">Documents folder</label>
           <select id="docs-path" name="docs_path" required>
-            <option value="documents">documents</option>
-            <option value="documents/general_knowledge" selected>documents/general_knowledge</option>
+            <option value="documents" selected>documents</option>
             <option value="__custom__">Custom path…</option>
           </select>
           <div id="docs-path-custom-wrap" hidden>
@@ -188,11 +187,11 @@
 
         <section class="card" aria-labelledby="collect-title">
           <h2 id="collect-title">Populate general knowledge</h2>
-          <p class="intro">Collect CC0 Wikidata facts and/or Wikipedia text by topic. Preview is enabled by default; saved files go into <code>documents/general_knowledge/&lt;topic&gt;/</code>.</p>
+          <p class="intro">Collect Wikidata facts and Wikipedia text by topic; both are selected by default. Preview is enabled by default, and saved files go into <code>documents/general_knowledge/&lt;topic&gt;/</code>.</p>
           <form id="collect-form">
             <label for="collect-topics">Topics</label>
-            <input id="collect-topics" name="topics" required maxlength="1000" placeholder="stellar evolution, GTA 6, roman empire, ...">
-            <p class="hint">Separate multiple topics with commas (up to 10 topics).</p>
+            <input id="collect-topics" name="topics" required maxlength="1000" placeholder="photosynthesis, Roman Empire, nuclear fusion">
+            <p class="hint">Use concise public topics or named entities; enter one per comma-separated item (up to 10). Wikipedia is selected by default; uncheck it to collect Wikidata only.</p>
             <label for="collect-count">Documents per topic</label>
             <input id="collect-count" name="num_articles" type="number" min="1" max="10" value="3" required>
             <p class="hint">This is the total per-topic limit. Selected sources are mixed as evenly as available, so you can select Wikidata and Wikipedia together for structured facts and narrative text.</p>
@@ -201,7 +200,7 @@
               <label class="check-option"><input type="checkbox" name="collect-source" value="wikidata" checked> Wikidata structured data (CC0)</label>
               <label class="check-option"><input type="checkbox" name="collect-source" value="wikipedia" checked> Wikipedia article text (CC BY-SA 4.0 attribution and revision history)</label>
             </fieldset>
-            <p class="hint">Wikipedia text is stored with article, revision, contributor-history, attribution, and license details. Wikipedia pages can contain material with separate rights notices; review the page and license before redistribution. This is not a legal determination.</p>
+            <p class="hint">Wikipedia is selected by default. Its text is stored with article, revision, contributor-history, attribution, and license details. Pages can contain material with separate rights notices; review the page and license before redistribution. This is not a legal determination.</p>
             <label class="check-option"><input id="collect-dry-run" type="checkbox" checked> Preview only (dry-run; do not save files)</label>
             <label class="check-option"><input id="collect-append" type="checkbox"> Add to an existing topic folder</label>
             <button id="collect-button" type="submit">Preview collection</button>
@@ -529,7 +528,7 @@
         selectId: "docs-path",
         customWrapId: "docs-path-custom-wrap",
         customInputId: "docs-path-custom",
-        defaultValue: "documents/general_knowledge"
+        defaultValue: "documents"
       },
       {
         selectId: "upload-directory",

@@ -9,7 +9,6 @@ import json
 import inspect
 import math
 from typing import List, Optional, Dict, Any
-import re
 
 MIN_LOCAL_EVIDENCE_SIMILARITY = 0.45
 
@@ -244,20 +243,7 @@ class RagPipeline:
                 "model_knowledge_used": False,
             }
 
-        if model_knowledge_used:    
-            post_2023_pattern = r"\b(202[4-9]|20[3-9]\d|latest|current|currently|this year|recent|recently)\b"
-            if re.search(post_2023_pattern, query, re.IGNORECASE):
-                # return "I cannot answer this because my knowledge ends in 2023."
-                return {
-                    "response": (
-                        "This could be a query that I cannot answer: my knowledge ends in the year 2023."
-                    ),
-                    "context_chunks_used": 0,
-                    "tokens_estimated": 0,
-                    "model_used": None,
-                    "citations": [],
-                    "model_knowledge_used": False,}
-            
+        if model_knowledge_used:
             user_prompt = (
                 "You are an assistant designed to help users look up facts and query their knowledge base.\n"
                 "- If the user sends casual small talk (like \"hi\", \"hello\", \"how are you\", or \"thanks\"), "

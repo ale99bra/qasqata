@@ -35,6 +35,7 @@ def test_homepage_serves_lightweight_ui():
     assert "Allow Wikipedia and other approved public sources" in response.text
     assert 'id="allow-model-knowledge" type="checkbox">' in response.text
     assert "allow_model_knowledge: modelKnowledgeEnabled" in response.text
+    assert 'id="allow-model-knowledge" type="checkbox" checked' not in response.text
     assert "if no source text is found" in response.text
     assert "Off by default. External-source answers use cited evidence." in response.text
     assert "NASA NTRS" not in response.text
@@ -48,8 +49,14 @@ def test_homepage_serves_lightweight_ui():
     assert "Sources" in response.text
     assert 'id="provenance-notice"' in response.text
     assert 'value="wikidata" checked' in response.text
+    assert 'value="wikipedia" checked' in response.text
+    assert "Wikipedia is selected by default" in response.text
     assert 'value="nasa_ntrs"' not in response.text
     assert "Selected sources are mixed as evenly as available" in response.text
+    assert (
+        'placeholder="photosynthesis, Roman Empire, nuclear fusion"'
+        in response.text
+    )
     assert "CC0 applies to metadata, not necessarily this work" in response.text
     assert "Work-text license reported by OpenAlex" in response.text
     assert "linked work text was not fetched or used as answer evidence" in response.text
@@ -287,6 +294,19 @@ def test_query_fails_fast_when_model_is_unavailable(monkeypatch, tmp_path):
     assert response.json()["detail"]["status"] == "unhealthy"
     assert response.json()["detail"]["provider"] == "ollama"
     assert "Failed to connect to Ollama" in response.json()["detail"]["error"]
+
+
+def test_collection_api_defaults_to_wikidata_and_wikipedia():
+    request = routes.CollectionRequest(topics=["photosynthesis"])
+
+    assert request.sources == ["wikidata", "wikipedia"]
+    assert request.dry_run is True
+
+
+def test_query_model_knowledge_is_disabled_by_default():
+    request = routes.QueryRequest(question="What is photosynthesis?")
+
+    assert request.allow_model_knowledge is False
 
 
 def test_query_can_explicitly_allow_model_knowledge_fallback(monkeypatch, tmp_path):

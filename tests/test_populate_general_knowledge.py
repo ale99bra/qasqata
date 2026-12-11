@@ -313,11 +313,11 @@ def test_rss_reader_supports_atom_link_attributes_and_topic_filter():
     assert "New Python features." in articles[0].content
 
 
-def test_cli_accepts_multiple_topics_and_defaults_to_wikidata():
+def test_cli_accepts_multiple_topics_and_defaults_to_both_sources():
     args = parse_args(["--topics", "astronomy,physics"])
 
     assert args.topics_list == ["astronomy", "physics"]
-    assert args.sources_list == ["wikidata"]
+    assert args.sources_list == ["wikidata", "wikipedia"]
 
 
 def test_cli_allows_wikipedia_only_when_explicitly_selected():
