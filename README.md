@@ -125,7 +125,9 @@ To additionally exercise answer generation and citation handling:
 This opt-in mode uses the configured provider and model. Keep Ollama selected
 for local-only evaluation. If `LLM_PROVIDER=openai` is explicitly configured,
 benchmark prompts and synthetic passages are sent to OpenAI and may incur
-charges. External research and model-only answers are explicitly disabled.
+charges.
+
+External research and model-only answers are explicitly disabled.
 Generation output separates deterministic application checks (abstention when
 there is no usable context and whether citation references are rendered) from
 heuristics (answer/context token overlap, abstention phrase detection, and
@@ -441,9 +443,35 @@ from indexing under `documents/general_knowledge/`.
 
 ## Provider selection
 
-Keep `LLM_PROVIDER=ollama` (or unset it) to use local Ollama. To explicitly
-opt in to OpenAI, set both `LLM_PROVIDER=openai` and `OPENAI_API_KEY`; optionally
-set `OPENAI_MODEL`. OpenAI is not used as a fallback if Ollama is unavailable.
+Keep `LLM_PROVIDER=ollama` (or unset it) to use local Ollama. To explicitly opt in to OpenAI, set both `LLM_PROVIDER=openai` and `OPENAI_API_KEY`; optionally set `OPENAI_MODEL`. OpenAI is not used as a fallback if Ollama is unavailable.
+
+### CLI Override Options
+
+You can override the provider via command-line arguments, which take precedence over environment variables:
+
+- `--provider <value>` - Set provider explicitly (e.g., `--provider ollama`)
+- `--model <name>` - Set model name for local providers (e.g., `--model qwen3.5:4b`)
+
+Examples:
+
+```powershell
+# Use Ollama via CLI flag
+python api/main.py --provider ollama
+
+# Use Ollama with specific model (validated at startup)
+python api/main.py --provider ollama --model qwen3.5:4b-q4_K_M
+
+# Validate model selection
+python api/main.py --provider ollama --model nonexistent-model
+# Error: Model 'nonexistent-model' not found on Ollama. Available models: [...]
+
+# Invalid provider exits with clear error
+python api/main.py --provider invalid
+# Error: Unsupported LLM provider 'invalid'. Must be 'ollama' or 'openai'.
+```
+
+**Help text:** Run `python api/main.py --help` to see available CLI flags.
+
 
 ## Troubleshooting
 
