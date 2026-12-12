@@ -1,10 +1,99 @@
 """FastAPI application entry point."""
 
 import sys
+import os
 from pathlib import Path
+
+# Load environment variables from .env file (done via load_dotenv)
+from dotenv import load_dotenv
+load_dotenv()
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+
+# Apply CLI provider setup at module level (called during import)
+def _setup_cli_provider():
+    """Parse CLI arguments and set LLM_PROVIDER environment variable.
+    
+    This function parses sys.argv to check for the --provider flag and sets 
+    LLM_PROVIDER in os.environ if a valid provider is found.
+    Valid providers: 'ollama' or 'openai'
+    
+    Raises SystemExit if an invalid provider is specified via CLI.
+    """
+    cli_provider = None
+    cli_model = None
+    
+    # Iterate through arguments, skipping the first one (script name)
+    args = sys.argv[1:]
+    for i, arg in enumerate(args):
+        if arg == "--help" or arg == "-h":
+            print("RAG system flags:\n\t--provider <name>: decide the LLM provider (<name>: ollama/openai).")
+            print("\t--model <name>: decide the model (e.g. <name>: gpt-6-luna).")
+            exit()
+        if arg == "--provider":
+            # Handle --provider followed by value (e.g., --provider ollama)
+            if i + 1 < len(args):
+                provider_name = args[i + 1].lower()
+                cli_provider = provider_name
+            # break -> READ -> I am adding other flags
+        if arg == "--model": 
+            # Handle --model followed by model name
+            if i + 1 < len(args):
+                model_name = args[i + 1].lower()
+                cli_model = model_name
+    
+    # Validate the provider before setting it
+    if cli_provider:
+        valid = False
+        for v in ("ollama", "openai"):
+            if cli_provider == v.lower():
+                valid = True
+                break
+        
+        if not valid:
+            print(f"Error: Unsupported LLM provider '{cli_provider}'. Must be 'ollama' or 'openai'.")
+            sys.exit(1)
+        
+        os.environ["LLM_PROVIDER"] = cli_provider
+
+    if cli_model and os.environ["LLM_PROVIDER"].lower() == "ollama":
+        try:
+            import ollama
+            ollama_client = ollama.Client(host=os.environ["OLLAMA_HOST"])
+            models_response = ollama_client.list()
+            models = getattr(models_response, "models", None)
+            if models is None and isinstance(models_response, dict):
+                models = models_response.get("models", [])
+            available_models = [
+                getattr(model, "model", None)
+                or getattr(model, "name", None)
+                or (model.get("name") if isinstance(model, dict) else None)
+                for model in models or []
+            ]
+            available_models = [model for model in available_models if model]
+                    
+            if not cli_model in available_models:
+                available = available_models[0] if available_models else None
+                suggested_model = (
+                    f"OLLAMA_DEFAULT_MODEL={available}"
+                    if available
+                    else "OLLAMA_DEFAULT_MODEL=any-available-model"
+                )
+                raise ValueError(
+                    f"Model '{model_name}' not found on Ollama.\n\n"
+                    f"Available models: {available_models}\n\n"
+                    f"To use a different model, add to .env:\n"
+                    f"  {suggested_model}"
+                )
+                    
+        except ConnectionError:
+            raise
+
+        os.environ["OLLAMA_DEFAULT_MODEL"] = cli_model
+
+    elif cli_model and os.environ["LLM_PROVIDER"].lower() == "openai":
+        os.environ["OPENAI_MODEL"] = cli_model
 
 if __package__:
     from .routes import router
@@ -17,6 +106,9 @@ else:
 app = FastAPI(title="RAG System API", version="1.0.0")
 app.include_router(router)
 
+# Apply CLI provider setup (called during import before config modules)
+_setup_cli_provider()
+
 
 @app.get("/", include_in_schema=False)
 def home() -> FileResponse:
@@ -24,8 +116,9 @@ def home() -> FileResponse:
     page = Path(__file__).resolve().parent / "static" / "index.html"
     return FileResponse(page)
 
-
+# Start the server when running as main module
 if __name__ == "__main__":
     import uvicorn
-
+    
+    # Run the FastAPI app with uvicorn
     uvicorn.run(app, host="127.0.0.1", port=8000)

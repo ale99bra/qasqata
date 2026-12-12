@@ -10,10 +10,91 @@ from typing import Optional, Dict, Any
 from dotenv import load_dotenv
 from openai import OpenAI
 import ollama
-
+import sys
 
 # Load environment variables from .env file
-load_dotenv()
+
+
+def _parse_cli_args():
+    """Parse LLM provider from command-line arguments.
+
+    CLI Flags Supported:
+        --provider <value>:  Set provider explicitly (e.g., --provider ollama)
+        --ollama:            Flag style, no value needed
+        --openai:            Flag style, no value needed
+
+    Returns:
+        str: 'ollama' or 'openai' if provided via CLI flag, else None
+
+    Examples:
+        python -m uvicorn api.main:app --provider ollama
+        python -m uvicorn api.main:app --ollama
+    """
+    # Import sys here to avoid circular dependency issues at module load
+    import sys as _sys
+    
+    # Iterate through arguments, skipping the first one (script name)
+    args = _sys.argv[1:]
+
+    for i, arg in enumerate(args):
+        if arg == "--provider":
+            # Handle --provider followed by value (e.g., --provider ollama)
+            # The next argument should be the provider value
+            if i + 1 < len(args):
+                return args[i + 1].lower()
+            continue
+
+        # Check for --ollama or --openai flags (accept without value)
+        if arg in ("--ollama", "--openai"):
+            return arg.lower()
+
+    return None
+
+
+def _validate_provider(provider: str, env_name: str) -> bool:
+    """Validate that provider is a valid value.
+
+    Args:
+        provider: Provider string to validate (e.g., 'ollama', 'openai')
+        env_name: Name of environment variable this would set (for error messages)
+
+    Returns:
+        bool: True if valid, raises ValueError if invalid
+
+    Raises:
+        ValueError: If provider is not 'ollama' or 'openai'
+    """
+    valid_providers = ("ollama", "openai")
+    provider_lower = provider.lower().strip()
+
+    if provider_lower not in valid_providers:
+        raise ValueError(
+            f"Invalid {env_name} value '{provider}'. "
+            f"Must be one of: {', '.join(valid_providers)}."
+        )
+
+    return True
+
+
+def _apply_cli_provider():
+    """Apply CLI-provided provider to environment variables.
+
+    This function should be called early (before env vars are loaded from .env)
+    to ensure CLI arguments take precedence over environment variable settings.
+
+    The precedence order is:
+        1. CLI argument (--provider, --ollama, or --openai) - takes highest priority
+        2. Environment variable (LLM_PROVIDER) - from .env file
+        3. Default value ("ollama") - used if none of the above are set
+
+    This function parses sys.argv to check for CLI flags and sets LLM_PROVIDER
+    in os.environ if a valid provider is found.
+    """
+    # Parse CLI args (re-parsing here as well for consistency)
+    cli_provider = _parse_cli_args()
+
+    if cli_provider:
+        os.environ["LLM_PROVIDER"] = cli_provider.lower().strip()
 
 
 class LLMConfig:
@@ -25,6 +106,8 @@ class LLMConfig:
         self._embedding_model = None
         self._embedding_transformer = None
         
+        # Parse CLI args and apply to environment at module load time
+        _apply_cli_provider()
     @property
     def provider(self) -> str:
         """Get configured LLM provider from environment."""
@@ -79,7 +162,7 @@ def get_llm(provider: Optional[str] = None, model_name: Optional[str] = None) ->
     actual_provider = (provider or _config.provider).lower()
     if model_name is None:
         model_name = (
-            os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+            os.getenv("OPENAI_MODEL", "gpt-6-luna")
             if actual_provider == "openai"
             else _config.default_model_name
         )
