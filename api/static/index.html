@@ -110,6 +110,7 @@
       <p>Ask your documents, inspect sources, and add knowledge.</p>
     </div>
     <div id="health" class="status" role="status" aria-live="polite">Checking model…</div>
+    <div id="online-mode" class="status" role="status" aria-live="polite"></div>
   </header>
 
   <main>
@@ -628,7 +629,37 @@
         element.textContent = "Model unavailable: " + error.message;
         element.classList.add("error");
       }
+      
+      // Display online/offline mode status
+      try {
+        const modeData = await requestJson("/online-mode");
+        const modeElement = document.getElementById("online-mode");
+        modeElement.textContent = "";
+        const modeStatus = document.createElement("strong");
+        const offlineMsg = "Offline (local only)";
+        const onlineMsg = "Online (internet access enabled)";
+        modeStatus.textContent = modeData.is_offline ? offlineMsg : onlineMsg;
+        modeElement.append(modeStatus);
+      } catch (error) {
+        document.getElementById("online-mode").textContent = "Mode check failed: " + error.message;
+      }
     }
+    
+    // Poll for mode changes every 30 seconds
+    setInterval(async () => {
+      try {
+        const data = await requestJson("/online-mode");
+        const modeElement = document.getElementById("online-mode");
+        modeElement.textContent = "";
+        const status = document.createElement("strong");
+        const offlineMsg = "Offline (local only)";
+        const onlineMsg = "Online (internet access enabled)";
+        status.textContent = data.is_offline ? offlineMsg : onlineMsg;
+        modeElement.append(status);
+      } catch (error) {
+        // Silent fail if server is down - don't clutter the UI
+      }
+    }, 30000);
 
     const externalResearchToggle = document.getElementById("allow-external-research");
     const externalResearchDetails = document.getElementById("external-research-details");

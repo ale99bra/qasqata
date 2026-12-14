@@ -121,5 +121,18 @@ def home() -> FileResponse:
 if __name__ == "__main__":
     import uvicorn
     
-    # Run the FastAPI app with uvicorn
+    # Run the FastAPI app with uvicorn and support --online/--offline flags
+    import os
+    cli_online_mode = False  # Default to offline mode (OFFLINE=true)
+    
+    args = sys.argv[1:]
+    for i, arg in enumerate(args):
+        if arg == "--online":
+            cli_online_mode = True
+        
+    # Only set OFFLINE=false if --online was explicitly specified
+    # CLI flag takes precedence over .env file setting
+    if cli_online_mode:
+        os.environ["OFFLINE"] = "false"
+    
     uvicorn.run(app, host="127.0.0.1", port=8000)

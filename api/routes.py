@@ -10,7 +10,10 @@ from typing import Any, Dict, List, Literal, Tuple
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from openai import APIError
 from pydantic import BaseModel, Field
-
+    
+class OnlineModeResponse(BaseModel):
+    is_offline: bool = True  # Default to offline mode
+    
 from src.config import (
     get_embedding_model_identity,
     get_llm,
@@ -590,4 +593,12 @@ async def upload(
     return {
         "uploaded_files": [target.relative_to(PROJECT_ROOT).as_posix() for target in targets],
         "indexed_chunks": pipeline.statistics["store_stats"]["store_size"],
+    }
+
+
+@router.get("/online-mode")
+def get_online_mode() -> OnlineModeResponse:
+    """Return the current online/offline mode setting."""
+    return {
+        "is_offline": os.getenv("OFFLINE", "true").lower().strip() in {"true", "1", "yes"},
     }

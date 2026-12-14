@@ -1,4 +1,7 @@
 import pytest
+import subprocess
+import sys
+from pathlib import Path
 
 import src.config as config
 from src.rag_pipeline import RagPipeline
@@ -32,7 +35,7 @@ def test_offline_mode_rejects_remote_ollama_host(monkeypatch):
         config.get_llm()
 
 
-def test_offline_embedding_model_is_local_files_only(monkeypatch):
+def test_embedding_model_uses_local_cache_without_network(monkeypatch):
     captured = {}
 
     class FakeSentenceTransformer:
@@ -40,7 +43,7 @@ def test_offline_embedding_model_is_local_files_only(monkeypatch):
             captured["model_name"] = model_name
             captured.update(kwargs)
 
-    monkeypatch.setenv("OFFLINE", "true")
+    monkeypatch.setenv("OFFLINE", "false")
     monkeypatch.setattr(
         "sentence_transformers.SentenceTransformer",
         FakeSentenceTransformer,
@@ -70,13 +73,16 @@ def test_offline_missing_embedding_cache_fails_without_download(monkeypatch):
         config.get_embedding_model("test/model")
 
 
-def test_online_embedding_model_may_download(monkeypatch):
-    captured = {}
+def test_online_embedding_model_fetches_only_when_local_cache_missing(
+    monkeypatch,
+):
+    calls = []
 
     class FakeSentenceTransformer:
-        def __init__(self, model_name, **kwargs):
-            captured["model_name"] = model_name
-            captured.update(kwargs)
+        def __init__(self, _model_name, **kwargs):
+            calls.append(kwargs["local_files_only"])
+            if kwargs["local_files_only"]:
+                raise OSError("model is not cached")
 
     monkeypatch.setenv("OFFLINE", "false")
     monkeypatch.setattr(
@@ -86,7 +92,7 @@ def test_online_embedding_model_may_download(monkeypatch):
 
     config.get_embedding_model("test/model")
 
-    assert captured["local_files_only"] is False
+    assert calls == [True, False]
 
 
 def test_embedding_model_identity_includes_resolved_revision(monkeypatch):
@@ -100,6 +106,77 @@ def test_embedding_model_identity_includes_resolved_revision(monkeypatch):
     identity = config.get_embedding_model_identity("test/model")
 
     assert identity == "test/model@abc123"
+
+
+def test_embedding_model_identity_uses_local_cache_without_network(
+    monkeypatch,
+):
+    calls = []
+
+    def fake_snapshot_download(_model_name, *, local_files_only):
+        calls.append(local_files_only)
+        return "C:/cache/snapshots/abc123"
+
+    monkeypatch.setenv("OFFLINE", "false")
+    monkeypatch.setattr(config, "snapshot_download", fake_snapshot_download)
+
+    identity = config.get_embedding_model_identity("test/model")
+
+    assert identity == "test/model@abc123"
+    assert calls == [True]
+
+
+def test_embedding_model_identity_fetches_only_when_local_cache_missing(
+    monkeypatch,
+):
+    calls = []
+
+    def fake_snapshot_download(_model_name, *, local_files_only):
+        calls.append(local_files_only)
+        if local_files_only:
+            from huggingface_hub.errors import LocalEntryNotFoundError
+
+            raise LocalEntryNotFoundError("missing")
+        return "C:/cache/snapshots/abc123"
+
+    monkeypatch.setenv("OFFLINE", "false")
+    monkeypatch.setattr(config, "snapshot_download", fake_snapshot_download)
+
+    identity = config.get_embedding_model_identity("test/model")
+
+    assert identity == "test/model@abc123"
+    assert calls == [True, False]
+
+
+def test_config_loads_project_hugging_face_cache_before_hub_import():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from src.config import get_embedding_model_identity; "
+                "from huggingface_hub.constants import HF_HUB_CACHE; "
+                "import os; "
+                "print(os.getenv('HF_HOME')); "
+                "print(HF_HUB_CACHE); "
+                "print(get_embedding_model_identity())"
+            ),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    lines = result.stdout.splitlines()
+    hf_home = Path(lines[0])
+    hf_hub_cache = Path(lines[1])
+    assert hf_home.is_absolute()
+    assert hf_hub_cache.is_absolute()
+    assert hf_hub_cache.parent == hf_home
+    assert hf_hub_cache.name == "hub"
+    assert lines[2].startswith(
+        "sentence-transformers/all-MiniLM-L6-v2@"
+    )
 
 
 def test_external_research_is_blocked_by_pipeline_in_offline_mode(monkeypatch):

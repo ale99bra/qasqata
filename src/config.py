@@ -10,11 +10,30 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 from urllib.parse import urlparse
 from dotenv import load_dotenv
-from openai import OpenAI
-import ollama
-from huggingface_hub import snapshot_download
 
 load_dotenv()
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _resolve_cache_path(environment_name: str) -> None:
+    """Resolve relative Hugging Face cache paths from the project root."""
+    configured = os.getenv(environment_name)
+    if not configured:
+        return
+    cache_path = Path(configured).expanduser()
+    if not cache_path.is_absolute():
+        cache_path = PROJECT_ROOT / cache_path
+    os.environ[environment_name] = str(cache_path.resolve())
+
+
+_resolve_cache_path("HF_HOME")
+_resolve_cache_path("HF_HUB_CACHE")
+
+from openai import OpenAI  # noqa: E402
+import ollama  # noqa: E402
+from huggingface_hub import snapshot_download  # noqa: E402
+from huggingface_hub.errors import LocalEntryNotFoundError  # noqa: E402
 
 # Load environment variables from .env file
 
@@ -78,6 +97,20 @@ def _validate_provider(provider: str, env_name: str) -> bool:
         )
 
     return True
+    
+def parse_online_mode():
+    """Parse --online or --offline flag from CLI arguments.
+        
+    Returns:
+        bool: True if --online was specified, False otherwise
+    """
+    import sys as _sys
+    for arg in _sys.argv[1:]:
+        if arg == '--online':
+            return True
+        elif arg == '--offline':
+            return False
+    return False
 
 
 def _apply_cli_provider():
@@ -99,7 +132,12 @@ def _apply_cli_provider():
 
     if cli_provider:
         os.environ["LLM_PROVIDER"] = cli_provider.lower().strip()
-
+    
+    # Apply --online/--offline flag to OFFLINE env var
+    cli_provided_offline_mode = parse_online_mode()
+    if cli_provided_offline_mode:
+        # If --online was specified, set OFFLINE=false
+        os.environ["OFFLINE"] = "false"
 
 class LLMConfig:
     """Configuration holder for LLM settings and health checks."""
@@ -167,8 +205,25 @@ def get_embedding_model_identity(model_name=None) -> str:
     try:
         snapshot_path = snapshot_download(
             model_name,
-            local_files_only=is_offline_mode(),
+            local_files_only=True,
         )
+    except LocalEntryNotFoundError:
+        if is_offline_mode():
+            raise RuntimeError(
+                f"Embedding model '{model_name}' is not available in the local "
+                "Hugging Face cache. Run once with OFFLINE=false to download "
+                "it, then rerun with OFFLINE=true."
+            ) from None
+        try:
+            snapshot_path = snapshot_download(
+                model_name,
+                local_files_only=False,
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise RuntimeError(
+                f"Could not download embedding model '{model_name}' from "
+                "Hugging Face."
+            ) from exc
     except (OSError, RuntimeError, ValueError) as exc:
         raise RuntimeError(
             f"Could not resolve embedding model '{model_name}' from the "
@@ -321,22 +376,31 @@ def get_embedding_model(model_name=None):
         model = SentenceTransformer(
             model_name,
             device="cpu",
-            local_files_only=is_offline_mode(),
+            local_files_only=True,
         )
         return model
-    except Exception as e:
+    except (OSError, RuntimeError, ValueError) as e:
         if is_offline_mode():
             raise RuntimeError(
                 f"Embedding model '{model_name}' is not available in the local "
                 "Hugging Face cache. Run once with OFFLINE=false to download "
                 "it, then rerun with OFFLINE=true."
             ) from e
-        raise RuntimeError(
-            f"Failed to load embedding model '{model_name}': {str(e)}\n\n"
-            "Troubleshooting:\n"
-            "  1. Download the model: pip install sentence-transformers\n"
-            "  2. Load with GPU support (if available): device='cuda'\n"
-        ) from e
+        try:
+            model = SentenceTransformer(
+                model_name,
+                device="cpu",
+                local_files_only=False,
+            )
+            return model
+        except Exception as download_error:
+            raise RuntimeError(
+                f"Failed to load embedding model '{model_name}': "
+                f"{str(download_error)}\n\n"
+                "Troubleshooting:\n"
+                "  1. Download the model: pip install sentence-transformers\n"
+                "  2. Load with GPU support (if available): device='cuda'\n"
+            ) from download_error
 
 
 def clear_embedding_model():
