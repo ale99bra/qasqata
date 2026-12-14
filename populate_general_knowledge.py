@@ -37,6 +37,7 @@ from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 
 from src.document_parser import parse_document
+from src.config import is_offline_mode
 from src.knowledge_sources import (
     is_policy_eligible_general_knowledge,
     search_wikipedia,
@@ -188,6 +189,11 @@ class Fetcher:
     """Fetch bounded public resources with a descriptive UA and host pacing."""
 
     def __init__(self, delay: float = REQUEST_DELAY_SECONDS) -> None:
+        if is_offline_mode():
+            raise RuntimeError(
+                "Offline mode is enabled. Set OFFLINE=false to collect "
+                "general knowledge from public sources."
+            )
         self.delay = delay
         self.last_request: Dict[str, float] = {}
         self.robots: Dict[str, Optional[RobotFileParser]] = {}
@@ -665,6 +671,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 def collect_documents(argv: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """Parse CLI options and collect documents, continuing after source failures."""
     args = parse_args(argv)
+    if is_offline_mode():
+        raise RuntimeError(
+            "Offline mode is enabled. Set OFFLINE=false to collect "
+            "general knowledge from public sources."
+        )
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(levelname)s: %(message)s",
@@ -691,7 +702,11 @@ def collect_documents(argv: Optional[Sequence[str]] = None) -> Dict[str, Any]:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Run the collector and return a nonzero status for source failures."""
-    result = collect_documents(argv)
+    try:
+        result = collect_documents(argv)
+    except RuntimeError as exc:
+        LOG.error("%s", exc)
+        return 1
     return 1 if result["errors"] else 0
 
 

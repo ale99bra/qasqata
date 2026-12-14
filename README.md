@@ -17,18 +17,19 @@ project-local Hugging Face cache.
     #### PowerShell
 
    ```powershell
-   uv sync --locked --python 3.14
+   uv sync --locked --python 3.14 --extra dev
    ```
 
     #### Bash
 
    ```bash
-   uv sync --locked --python 3.14
+   uv sync --locked --python 3.14 --extra dev
    ```
 
    The project metadata requires Python 3.11 or newer. CI tests Python 3.11 and
-   3.14. `requirements.txt` remains available for legacy pip users, but
-   `pyproject.toml` plus `uv.lock` is the reproducible dependency source of truth.
+   3.14. `pyproject.toml` plus `uv.lock` is the reproducible dependency source
+   of truth. `requirements.txt` is a generated runtime-only compatibility export
+   for legacy pip users and is checked against `uv.lock` in CI.
 
 2. Copy `.env.example` to `.env` and adjust the Ollama host/model if needed.
 3. Pull the default model and start Ollama:
@@ -43,10 +44,10 @@ project-local Hugging Face cache.
 5. Start the API from the project root:
 
    ```powershell
-   uvicorn api.main:app --reload
+   uv run uvicorn api.main:app --reload
    ```
 
-   Alternatively, run `python api/main.py` to start it without reload.
+   Alternatively, run `uv run python api/main.py` to start it without reload.
 
 The first online model preparation downloads the embedding model into
 `./.cache/huggingface`. Run once with `OFFLINE=false`, then verify the cache

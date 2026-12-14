@@ -19,6 +19,11 @@ client = TestClient(app)
 @pytest.fixture(autouse=True)
 def online_test_mode(monkeypatch):
     monkeypatch.setenv("OFFLINE", "false")
+    monkeypatch.setattr(
+        routes,
+        "get_embedding_model_identity",
+        lambda: "test/model@revision",
+    )
 
 
 def test_homepage_serves_lightweight_ui():
@@ -443,6 +448,60 @@ def test_load_pipeline_reuses_persisted_knowledge_cache(monkeypatch, tmp_path):
 
     assert pipeline.embedding_store.store_size == 1
     assert pipeline.source_warnings == ["cached warning"]
+
+
+def test_load_pipeline_continues_when_cache_write_fails(
+    monkeypatch,
+    tmp_path,
+    caplog,
+):
+    documents_root = tmp_path / "documents"
+    documents_root.mkdir()
+    (documents_root / "notes.txt").write_text("Local notes.", encoding="utf-8")
+
+    class FakeStore:
+        def export_cached_data(self):
+            return (
+                np.asarray([[1.0, 0.0]], dtype=np.float32),
+                ["Local notes."],
+                [{"file_path": "documents/notes.txt"}],
+            )
+
+    class FakePipeline:
+        embedding_store = FakeStore()
+        source_warnings = []
+
+        def add_documents(self, _documents, replace_existing):
+            assert replace_existing is True
+
+    class FakeCache:
+        def __init__(self, _cache_root):
+            pass
+
+        def load(self, *_args, **_kwargs):
+            return None
+
+        def save(self, *_args, **_kwargs):
+            raise OSError("cache is read-only")
+
+    monkeypatch.setattr(routes, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(routes, "DOCUMENTS_ROOT", documents_root)
+    monkeypatch.setattr(routes, "KnowledgeCache", FakeCache)
+    monkeypatch.setattr(routes, "RagPipeline", FakePipeline)
+    monkeypatch.setattr(routes, "_pipeline_cache", {})
+    monkeypatch.setattr(
+        routes,
+        "parse_document",
+        lambda _path: SimpleNamespace(
+            content="Local notes.",
+            metadata={"filename": "notes.txt"},
+        ),
+    )
+
+    pipeline = routes._load_pipeline(documents_root)
+
+    assert isinstance(pipeline, FakePipeline)
+    assert "Could not persist knowledge cache" in caplog.text
 
 
 def test_general_knowledge_index_accepts_and_attributes_legacy_wikipedia_files(

@@ -21,3 +21,5 @@ jobs:
       - run: uv run --locked python -m pytest -q
       - run: uv run --locked ruff check .
       - run: uv run --locked pip-audit --strict
+      - run: uv export --locked --format requirements-txt --no-dev --no-hashes --no-emit-project --no-header --no-annotate --output-file requirements.generated.txt
+      - run: cmp requirements.txt requirements.generated.txt

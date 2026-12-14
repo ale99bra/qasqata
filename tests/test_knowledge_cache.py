@@ -1,5 +1,6 @@
 import numpy as np
 
+import src.knowledge_cache as cache_module
 from src.knowledge_cache import KnowledgeCache
 
 
@@ -76,7 +77,7 @@ def test_knowledge_cache_rejects_changed_embedding_model(tmp_path):
         np.asarray([[1.0, 0.0]], dtype=np.float32),
         ["Local document."],
         [{"file_path": "documents/notes.txt"}],
-        embedding_model="test/model-v1",
+        embedding_model="test/model@revision-v1",
         chunk_size=500,
         chunk_overlap=50,
         dimension=2,
@@ -85,7 +86,36 @@ def test_knowledge_cache_rejects_changed_embedding_model(tmp_path):
 
     assert cache.load(
         directory,
-        embedding_model="test/model-v2",
+        embedding_model="test/model@revision-v2",
+        chunk_size=500,
+        chunk_overlap=50,
+        dimension=2,
+    ) is None
+
+
+def test_knowledge_cache_rejects_changed_parser_version(tmp_path, monkeypatch):
+    directory = tmp_path / "documents"
+    directory.mkdir()
+    (directory / "notes.txt").write_text("Local document.", encoding="utf-8")
+    cache = KnowledgeCache(tmp_path / "cache")
+    monkeypatch.setattr(cache_module, "PARSER_VERSION", 1)
+    cache.save(
+        directory,
+        np.asarray([[1.0, 0.0]], dtype=np.float32),
+        ["Local document."],
+        [{"file_path": "documents/notes.txt"}],
+        embedding_model="test/model@revision",
+        chunk_size=500,
+        chunk_overlap=50,
+        dimension=2,
+        source_warnings=[],
+    )
+
+    monkeypatch.setattr(cache_module, "PARSER_VERSION", 2)
+
+    assert cache.load(
+        directory,
+        embedding_model="test/model@revision",
         chunk_size=500,
         chunk_overlap=50,
         dimension=2,

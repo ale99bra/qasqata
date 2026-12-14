@@ -6,11 +6,13 @@ to OpenAI API when Ollama is unavailable. Users must explicitly opt-in to OpenAI
 
 import os
 import httpx
+from pathlib import Path
 from typing import Optional, Dict, Any
 from urllib.parse import urlparse
 from dotenv import load_dotenv
 from openai import OpenAI
 import ollama
+from huggingface_hub import snapshot_download
 
 load_dotenv()
 
@@ -155,6 +157,31 @@ def is_offline_mode() -> bool:
 def get_embedding_model_name() -> str:
     """Return the configured embedding model name."""
     return _config.embedding_model_name
+
+
+def get_embedding_model_identity(model_name=None) -> str:
+    """Return a cache-safe model name and resolved Hugging Face revision."""
+    if model_name is None:
+        model_name = _config.embedding_model_name
+
+    try:
+        snapshot_path = snapshot_download(
+            model_name,
+            local_files_only=is_offline_mode(),
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise RuntimeError(
+            f"Could not resolve embedding model '{model_name}' from the "
+            "configured Hugging Face cache."
+        ) from exc
+
+    revision = Path(snapshot_path).name
+    if not revision:
+        raise RuntimeError(
+            f"Could not determine the resolved revision for embedding model "
+            f"'{model_name}'."
+        )
+    return f"{model_name}@{revision}"
 
 
 def _is_loopback_host(host: str) -> bool:

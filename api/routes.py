@@ -3,6 +3,7 @@
 import logging
 import os
 from pathlib import Path
+import sqlite3
 import time
 from typing import Any, Dict, List, Literal, Tuple
 
@@ -11,7 +12,7 @@ from openai import APIError
 from pydantic import BaseModel, Field
 
 from src.config import (
-    get_embedding_model_name,
+    get_embedding_model_identity,
     get_llm,
     is_offline_mode,
 )
@@ -104,7 +105,7 @@ def _load_pipeline(directory: Path, force_reload: bool = False) -> RagPipeline:
         "yes",
     }
     cache = KnowledgeCache(_knowledge_cache_root())
-    embedding_model = get_embedding_model_name()
+    embedding_model = get_embedding_model_identity()
     chunk_size = 500
     chunk_overlap = 50
     if cache_enabled:
@@ -188,18 +189,25 @@ def _load_pipeline(directory: Path, force_reload: bool = False) -> RagPipeline:
         embedding_store = getattr(pipeline, "embedding_store", None)
         if embedding_store is not None:
             vectors, texts, metadata = embedding_store.export_cached_data()
-            cache.save(
-                directory,
-                vectors,
-                texts,
-                metadata,
-                embedding_model,
-                chunk_size,
-                chunk_overlap,
-                dimension=384,
-                source_warnings=source_warnings,
-            )
-            LOG.info("Saved persisted knowledge cache for %s", directory)
+            try:
+                cache.save(
+                    directory,
+                    vectors,
+                    texts,
+                    metadata,
+                    embedding_model,
+                    chunk_size,
+                    chunk_overlap,
+                    dimension=384,
+                    source_warnings=source_warnings,
+                )
+                LOG.info("Saved persisted knowledge cache for %s", directory)
+            except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
+                LOG.warning(
+                    "Could not persist knowledge cache for %s: %s",
+                    directory,
+                    exc,
+                )
     _pipeline_cache[directory] = (signature, pipeline)
     return pipeline
 

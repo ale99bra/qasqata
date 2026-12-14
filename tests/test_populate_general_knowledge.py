@@ -16,6 +16,11 @@ from populate_general_knowledge import (
 )
 
 
+@pytest.fixture(autouse=True)
+def online_test_mode(monkeypatch):
+    monkeypatch.setenv("OFFLINE", "false")
+
+
 def test_dry_run_does_not_create_topic_folder(tmp_path, monkeypatch):
     import populate_general_knowledge as collector
 
@@ -346,6 +351,19 @@ def test_cli_returns_failure_when_a_source_fails(monkeypatch, tmp_path):
     assert result["total_documents"] == 0
     assert any("rights service unavailable" in error for error in result["errors"])
     assert main(args) == 1
+
+
+def test_cli_rejects_collection_in_offline_mode(monkeypatch):
+    import populate_general_knowledge as collector
+
+    monkeypatch.setenv("OFFLINE", "true")
+    monkeypatch.setattr(
+        collector,
+        "Fetcher",
+        lambda: pytest.fail("offline collection must not create a fetcher"),
+    )
+
+    assert collector.main(["--topic", "example"]) == 1
 
 
 def test_cli_rejects_unknown_sources_and_arbitrary_urls():

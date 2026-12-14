@@ -16,6 +16,9 @@ import numpy as np
 
 LOG = logging.getLogger(__name__)
 CACHE_FORMAT_VERSION = 1
+PARSER_VERSION = 1
+CHUNKER_VERSION = 1
+RIGHTS_POLICY_VERSION = 1
 SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".md", ".docx", ".rtf"}
 
 
@@ -67,6 +70,9 @@ class KnowledgeCache:
     ) -> Dict[str, Any]:
         return {
             "format_version": CACHE_FORMAT_VERSION,
+            "parser_version": PARSER_VERSION,
+            "chunker_version": CHUNKER_VERSION,
+            "rights_policy_version": RIGHTS_POLICY_VERSION,
             "source_root": str(directory.resolve()),
             "source_files": self.source_signature(directory),
             "embedding_model": embedding_model,
@@ -240,6 +246,9 @@ class KnowledgeCache:
     ) -> bool:
         keys = (
             "format_version",
+            "parser_version",
+            "chunker_version",
+            "rights_policy_version",
             "source_root",
             "source_files",
             "embedding_model",

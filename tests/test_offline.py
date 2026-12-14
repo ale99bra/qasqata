@@ -89,6 +89,19 @@ def test_online_embedding_model_may_download(monkeypatch):
     assert captured["local_files_only"] is False
 
 
+def test_embedding_model_identity_includes_resolved_revision(monkeypatch):
+    monkeypatch.setenv("OFFLINE", "true")
+    monkeypatch.setattr(
+        config,
+        "snapshot_download",
+        lambda *_args, **_kwargs: "C:/cache/snapshots/abc123",
+    )
+
+    identity = config.get_embedding_model_identity("test/model")
+
+    assert identity == "test/model@abc123"
+
+
 def test_external_research_is_blocked_by_pipeline_in_offline_mode(monkeypatch):
     monkeypatch.setenv("OFFLINE", "true")
     monkeypatch.setattr(
