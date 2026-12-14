@@ -8,6 +8,7 @@ import os
 import httpx
 from typing import Optional, Dict, Any
 from dotenv import load_dotenv
+load_dotenv()
 from openai import OpenAI
 import ollama
 import sys
@@ -205,7 +206,7 @@ def get_llm(provider: Optional[str] = None, model_name: Optional[str] = None) ->
             ]
             available_models = [model for model in available_models if model]
             
-            if not _is_model_available(available_models, model_name):
+            if not _is_model_available(available_models, model_name):                
                 available = available_models[0] if available_models else None
                 suggested_model = (
                     f"OLLAMA_DEFAULT_MODEL={available}"
