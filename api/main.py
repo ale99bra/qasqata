@@ -24,6 +24,7 @@ def _setup_cli_provider():
     """
     cli_provider = None
     cli_model = None
+    cli_online_mode = None
     
     # Iterate through arguments, skipping the first one (script name)
     args = sys.argv[1:]
@@ -31,18 +32,22 @@ def _setup_cli_provider():
         if arg == "--help" or arg == "-h":
             print("RAG system flags:\n\t--provider <name>: decide the LLM provider (<name>: ollama/openai).")
             print("\t--model <name>: decide the model (e.g. <name>: gpt-6-luna).")
+            print("\t--online (--offline): does (not) allow internet access.")
             exit()
         if arg == "--provider":
             # Handle --provider followed by value (e.g., --provider ollama)
             if i + 1 < len(args):
                 provider_name = args[i + 1].lower()
                 cli_provider = provider_name
-            # break -> READ -> I am adding other flags
         if arg == "--model": 
             # Handle --model followed by model name
             if i + 1 < len(args):
                 model_name = args[i + 1].lower()
                 cli_model = model_name
+        if arg == "--online":
+            cli_online_mode = True
+        if arg == "--offline":
+            cli_online_mode = False
     
     # Validate the provider before setting it
     if cli_provider:
@@ -96,6 +101,11 @@ def _setup_cli_provider():
     elif cli_model and os.environ["LLM_PROVIDER"].lower() == "openai":
         os.environ["OPENAI_MODEL"] = cli_model
 
+    if cli_online_mode == True:
+        os.environ["OFFLINE"] = "false"
+    elif cli_online_mode == False:
+        os.environ["OFFLINE"] = "true"
+
 if __package__:
     from .routes import router
 else:
@@ -119,20 +129,5 @@ def home() -> FileResponse:
 
 # Start the server when running as main module
 if __name__ == "__main__":
-    import uvicorn
-    
-    # Run the FastAPI app with uvicorn and support --online/--offline flags
-    import os
-    cli_online_mode = False  # Default to offline mode (OFFLINE=true)
-    
-    args = sys.argv[1:]
-    for i, arg in enumerate(args):
-        if arg == "--online":
-            cli_online_mode = True
-        
-    # Only set OFFLINE=false if --online was explicitly specified
-    # CLI flag takes precedence over .env file setting
-    if cli_online_mode:
-        os.environ["OFFLINE"] = "false"
-    
+    import uvicorn    
     uvicorn.run(app, host="127.0.0.1", port=8000)
