@@ -33,12 +33,14 @@ def _setup_cli_provider():
     args = sys.argv[1:]
     for i, arg in enumerate(args):
         if arg == "--help" or arg == "-h":
-            print("RAG system flags:\n\t--provider <name>: decide the LLM provider (<name>: ollama/openai).")
-            print("\t--model <name>: decide the model (e.g. <name>: gpt-6-luna).")
-            print("\t--online (--offline): does (not) allow internet access.")
-            print("\t--host <value>: set the host for the FastAPI app (default <value> = 127.0.0.1).")
-            print("\t--port <value>: set the port for the FastAPI app (default <value> = 8000).")
-            exit()
+            print("RAG System API flags:")
+            print("\t--provider: LLM provider (ollama/openai)")
+            print("\t--model: model name (e.g., llama3.1, gpt-6-luna)")
+            print("\t--online: enable internet access")
+            print("\t--offline: use local files only (default mode)")
+            print("\t--host: set FastAPI server host (default 127.0.0.1)")
+            print("\t--port: set FastAPI server port (default 8000)")
+            sys.exit(0)
         if arg == "--provider":
             # Handle --provider followed by value (e.g., --provider ollama)
             if i + 1 < len(args):
