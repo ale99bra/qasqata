@@ -12,6 +12,9 @@ from fastapi.responses import FileResponse
 
 load_dotenv()
 
+PORT = 8000
+HOST = "127.0.0.1"
+
 # Apply CLI provider setup at module level (called during import)
 def _setup_cli_provider():
     """Parse CLI arguments and set LLM_PROVIDER environment variable.
@@ -33,6 +36,8 @@ def _setup_cli_provider():
             print("RAG system flags:\n\t--provider <name>: decide the LLM provider (<name>: ollama/openai).")
             print("\t--model <name>: decide the model (e.g. <name>: gpt-6-luna).")
             print("\t--online (--offline): does (not) allow internet access.")
+            print("\t--host <value>: set the host for the FastAPI app (default <value> = 127.0.0.1).")
+            print("\t--port <value>: set the port for the FastAPI app (default <value> = 8000).")
             exit()
         if arg == "--provider":
             # Handle --provider followed by value (e.g., --provider ollama)
@@ -48,6 +53,12 @@ def _setup_cli_provider():
             cli_online_mode = True
         if arg == "--offline":
             cli_online_mode = False
+        if arg == "--host":
+            global HOST
+            HOST = str(args[i + 1]) 
+        if arg == "--port":
+            global PORT
+            PORT = int(args[i + 1])
     
     # Validate the provider before setting it
     if cli_provider:
@@ -129,5 +140,5 @@ def home() -> FileResponse:
 
 # Start the server when running as main module
 if __name__ == "__main__":
-    import uvicorn    
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    import uvicorn
+    uvicorn.run(app, host=HOST, port=PORT)
