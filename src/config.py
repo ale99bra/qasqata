@@ -7,11 +7,12 @@ to OpenAI API when Ollama is unavailable. Users must explicitly opt-in to OpenAI
 import os
 import httpx
 from typing import Optional, Dict, Any
+from urllib.parse import urlparse
 from dotenv import load_dotenv
-load_dotenv()
 from openai import OpenAI
 import ollama
-import sys
+
+load_dotenv()
 
 # Load environment variables from .env file
 
@@ -141,6 +142,26 @@ class LLMConfig:
 _config = LLMConfig()
 
 
+def is_offline_mode() -> bool:
+    """Return whether the process is restricted to local-only operations."""
+    value = os.getenv("OFFLINE", "true").strip().lower()
+    if value not in {"true", "false", "1", "0", "yes", "no"}:
+        raise ValueError(
+            f"Invalid OFFLINE value '{value}'. Use true or false."
+        )
+    return value in {"true", "1", "yes"}
+
+
+def get_embedding_model_name() -> str:
+    """Return the configured embedding model name."""
+    return _config.embedding_model_name
+
+
+def _is_loopback_host(host: str) -> bool:
+    parsed = urlparse(host)
+    return parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+
+
 def get_llm(provider: Optional[str] = None, model_name: Optional[str] = None) -> Dict[str, Any]:
     """Get LLM client configuration based on explicit provider selection.
     
@@ -169,6 +190,11 @@ def get_llm(provider: Optional[str] = None, model_name: Optional[str] = None) ->
         )
     
     if actual_provider == "openai":
+        if is_offline_mode():
+            raise ValueError(
+                "Offline mode is enabled. Set OFFLINE=false and explicitly "
+                "select LLM_PROVIDER=openai to use OpenAI."
+            )
         # Explicit OpenAI opt-in
         api_key = _config.openai_api_key
         
@@ -193,6 +219,11 @@ def get_llm(provider: Optional[str] = None, model_name: Optional[str] = None) ->
     elif actual_provider == "ollama":
         # Ollama is the default and ONLY local option
         try:
+            if is_offline_mode() and not _is_loopback_host(_config.ollama_host):
+                raise ValueError(
+                    "Offline mode requires an Ollama host on localhost, "
+                    "127.0.0.1, or ::1."
+                )
             ollama_client = ollama.Client(host=_config.ollama_host)
             models_response = ollama_client.list()
             models = getattr(models_response, "models", None)
@@ -260,9 +291,19 @@ def get_embedding_model(model_name=None):
         model_name = _config.embedding_model_name
     
     try:
-        model = SentenceTransformer(model_name, device="cpu")
+        model = SentenceTransformer(
+            model_name,
+            device="cpu",
+            local_files_only=is_offline_mode(),
+        )
         return model
     except Exception as e:
+        if is_offline_mode():
+            raise RuntimeError(
+                f"Embedding model '{model_name}' is not available in the local "
+                "Hugging Face cache. Run once with OFFLINE=false to download "
+                "it, then rerun with OFFLINE=true."
+            ) from e
         raise RuntimeError(
             f"Failed to load embedding model '{model_name}': {str(e)}\n\n"
             "Troubleshooting:\n"

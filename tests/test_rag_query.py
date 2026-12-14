@@ -9,6 +9,11 @@ from src.embedding_store import EmbeddingStore
 from src.rag_pipeline import RagPipeline, format_answer_with_sources
 
 
+@pytest.fixture(autouse=True)
+def online_test_mode(monkeypatch):
+    monkeypatch.setenv("OFFLINE", "false")
+
+
 def test_embedding_store_retrieves_chunk_and_document_metadata(monkeypatch):
     class FakeEmbeddingModel:
         def encode(self, texts, **_kwargs):

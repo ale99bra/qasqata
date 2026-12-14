@@ -4,9 +4,8 @@ This module provides fixed-size whitespace-split chunking with overlap support,
 suitable for vector storage and RAG retrieval.
 """
 
-import re
 from dataclasses import dataclass
-from typing import Optional, List
+from typing import List
 
 
 @dataclass

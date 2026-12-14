@@ -10,8 +10,13 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from openai import APIError
 from pydantic import BaseModel, Field
 
-from src.config import get_llm
+from src.config import (
+    get_embedding_model_name,
+    get_llm,
+    is_offline_mode,
+)
 from src.document_parser import parse_document
+from src.knowledge_cache import KnowledgeCache
 from src.knowledge_sources import (
     is_policy_eligible_general_knowledge,
     wikipedia_attribution_metadata,
@@ -26,6 +31,13 @@ SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".md", ".docx", ".rtf"}
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 _pipeline_cache: Dict[Path, Tuple[Tuple[Tuple[str, int, int], ...], RagPipeline]] = {}
 LOG = logging.getLogger(__name__)
+
+
+def _knowledge_cache_root() -> Path:
+    configured = Path(os.getenv("KNOWLEDGE_CACHE_DIR", ".cache/knowledge"))
+    if configured.is_absolute():
+        return configured
+    return PROJECT_ROOT / configured
 
 
 class QueryRequest(BaseModel):
@@ -86,6 +98,36 @@ def _load_pipeline(directory: Path, force_reload: bool = False) -> RagPipeline:
     if cached and cached[0] == signature and not force_reload:
         return cached[1]
 
+    cache_enabled = os.getenv("KNOWLEDGE_CACHE_ENABLED", "true").lower() in {
+        "true",
+        "1",
+        "yes",
+    }
+    cache = KnowledgeCache(_knowledge_cache_root())
+    embedding_model = get_embedding_model_name()
+    chunk_size = 500
+    chunk_overlap = 50
+    if cache_enabled:
+        cached_knowledge = cache.load(
+            directory,
+            embedding_model,
+            chunk_size,
+            chunk_overlap,
+            dimension=384,
+        )
+        if cached_knowledge is not None:
+            pipeline = RagPipeline.from_cached_data(
+                cached_knowledge.vectors,
+                cached_knowledge.texts,
+                cached_knowledge.metadata,
+                chunk_size=chunk_size,
+                chunk_overlap=chunk_overlap,
+            )
+            pipeline.source_warnings = cached_knowledge.source_warnings
+            _pipeline_cache[directory] = (signature, pipeline)
+            LOG.info("Loaded persisted knowledge cache for %s", directory)
+            return pipeline
+
     documents: List[Dict[str, Any]] = []
     source_warnings = []
     for file_path in directory.rglob("*"):
@@ -142,6 +184,22 @@ def _load_pipeline(directory: Path, force_reload: bool = False) -> RagPipeline:
     pipeline = RagPipeline()
     pipeline.add_documents(documents, replace_existing=True)
     pipeline.source_warnings = source_warnings
+    if cache_enabled:
+        embedding_store = getattr(pipeline, "embedding_store", None)
+        if embedding_store is not None:
+            vectors, texts, metadata = embedding_store.export_cached_data()
+            cache.save(
+                directory,
+                vectors,
+                texts,
+                metadata,
+                embedding_model,
+                chunk_size,
+                chunk_overlap,
+                dimension=384,
+                source_warnings=source_warnings,
+            )
+            LOG.info("Saved persisted knowledge cache for %s", directory)
     _pipeline_cache[directory] = (signature, pipeline)
     return pipeline
 
@@ -313,6 +371,11 @@ def query(request: QueryRequest) -> Dict[str, Any]:
     directory = _resolve_docs_path(request.docs_path)
 
     try:
+        if request.allow_external_research and is_offline_mode():
+            raise HTTPException(
+                status_code=409,
+                detail="External research is disabled in offline mode.",
+            )
         health()
         pipeline = _load_pipeline(directory)
         query_options = {}
@@ -411,6 +474,11 @@ def query(request: QueryRequest) -> Dict[str, Any]:
 
 @router.post("/collect")
 def collect(request: CollectionRequest) -> Dict[str, Any]:
+    if is_offline_mode():
+        raise HTTPException(
+            status_code=409,
+            detail="General knowledge collection is disabled in offline mode.",
+        )
     topics = [topic.strip() for topic in request.topics]
     if any(not topic for topic in topics):
         raise HTTPException(status_code=422, detail="topics must not contain blank values")

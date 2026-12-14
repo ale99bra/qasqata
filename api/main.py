@@ -6,10 +6,11 @@ from pathlib import Path
 
 # Load environment variables from .env file (done via load_dotenv)
 from dotenv import load_dotenv
-load_dotenv()
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+
+load_dotenv()
 
 # Apply CLI provider setup at module level (called during import)
 def _setup_cli_provider():
@@ -73,7 +74,7 @@ def _setup_cli_provider():
             ]
             available_models = [model for model in available_models if model]
                     
-            if not cli_model in available_models:
+            if cli_model not in available_models:
                 available = available_models[0] if available_models else None
                 suggested_model = (
                     f"OLLAMA_DEFAULT_MODEL={available}"

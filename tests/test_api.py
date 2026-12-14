@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -13,6 +14,11 @@ from src.knowledge_sources import wikipedia_attribution_metadata
 
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def online_test_mode(monkeypatch):
+    monkeypatch.setenv("OFFLINE", "false")
 
 
 def test_homepage_serves_lightweight_ui():
@@ -274,6 +280,27 @@ def test_query_can_request_ephemeral_public_research(monkeypatch, tmp_path):
     }]
 
 
+def test_query_rejects_external_research_in_offline_mode(monkeypatch, tmp_path):
+    monkeypatch.setenv("OFFLINE", "true")
+    monkeypatch.setattr(routes, "_resolve_docs_path", lambda _: tmp_path)
+    monkeypatch.setattr(
+        routes,
+        "health",
+        lambda: pytest.fail("health must not run before offline rejection"),
+    )
+
+    response = client.post(
+        "/query",
+        json={
+            "question": "A question",
+            "allow_external_research": True,
+        },
+    )
+
+    assert response.status_code == 409
+    assert "offline mode" in response.json()["detail"].lower()
+
+
 def test_query_fails_fast_when_model_is_unavailable(monkeypatch, tmp_path):
     def pipeline_must_not_load(_directory):
         pytest.fail("document indexing should not begin when the model is offline")
@@ -383,6 +410,39 @@ def test_general_knowledge_index_excludes_uncleared_legacy_sources(monkeypatch, 
     assert added_documents == []
     assert pipeline.source_warnings
     assert "outside the configured policy" in pipeline.source_warnings[0]
+
+
+def test_load_pipeline_reuses_persisted_knowledge_cache(monkeypatch, tmp_path):
+    documents_root = tmp_path / "documents"
+    documents_root.mkdir()
+    (documents_root / "notes.txt").write_text("Local notes.", encoding="utf-8")
+
+    class FakeCache:
+        def __init__(self, _cache_root):
+            pass
+
+        def load(self, *_args, **_kwargs):
+            return SimpleNamespace(
+                vectors=np.asarray([[1.0, 0.0]], dtype=np.float32),
+                texts=["Local notes."],
+                metadata=[{"file_path": "documents/notes.txt"}],
+                source_warnings=["cached warning"],
+            )
+
+    monkeypatch.setattr(routes, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(routes, "DOCUMENTS_ROOT", documents_root)
+    monkeypatch.setattr(routes, "KnowledgeCache", FakeCache)
+    monkeypatch.setattr(routes, "_pipeline_cache", {})
+    monkeypatch.setattr(
+        routes,
+        "parse_document",
+        lambda _path: pytest.fail("cached pipeline must not parse documents"),
+    )
+
+    pipeline = routes._load_pipeline(documents_root)
+
+    assert pipeline.embedding_store.store_size == 1
+    assert pipeline.source_warnings == ["cached warning"]
 
 
 def test_general_knowledge_index_accepts_and_attributes_legacy_wikipedia_files(
@@ -604,6 +664,23 @@ def test_collect_endpoint_uses_fixed_knowledge_folder_and_returns_topic_results(
     assert all(call["output_dir"] == documents_root / "general_knowledge" for call in calls)
     assert all(call["dry_run"] is True for call in calls)
     assert not documents_root.exists()
+
+
+def test_collect_endpoint_rejects_network_collection_in_offline_mode(monkeypatch):
+    monkeypatch.setenv("OFFLINE", "true")
+    monkeypatch.setattr(
+        routes,
+        "Fetcher",
+        lambda: pytest.fail("offline collection must not create a fetcher"),
+    )
+
+    response = client.post(
+        "/collect",
+        json={"topics": ["stellar evolution"], "dry_run": True},
+    )
+
+    assert response.status_code == 409
+    assert "offline mode" in response.json()["detail"].lower()
 
 
 def test_collect_endpoint_rejects_blank_topics_and_empty_sources():

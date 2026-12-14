@@ -6,17 +6,14 @@ import os
 import pytest
 from unittest.mock import patch
 
+from src.config import _parse_cli_args
+
 
 @pytest.fixture(autouse=True)
 def clear_cli_env(monkeypatch):
     """Ensure clean state before and after each test."""
     # Clear any existing LLM_PROVIDER from env
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
-
-
-# Import CLI parsing functions for testing
-from src.config import _parse_cli_args, _validate_provider
-from api.main import _setup_cli_provider
 
 
 class TestParseCliArgs:
@@ -254,7 +251,7 @@ class TestEnvironmentVariablePrecedence:
             os.environ['LLM_PROVIDER'] = 'ollama'
 
             from src.config import _parse_cli_args
-            provider = _parse_cli_args()
+            _parse_cli_args()
 
             # Env var should be set to ollama from .env
             assert os.environ['LLM_PROVIDER'] == 'ollama'

@@ -75,6 +75,30 @@ class RagPipeline:
         # Import and initialize components lazily
         self._embedding_store = None
         self._model_loaded = False
+
+    @classmethod
+    def from_cached_data(
+        cls,
+        vectors,
+        texts,
+        metadata,
+        chunk_size: int = 500,
+        chunk_overlap: int = 50,
+    ) -> "RagPipeline":
+        """Create a pipeline from a persisted vector knowledge bank."""
+        from src.embedding_store import EmbeddingStore
+
+        pipeline = cls(
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+        )
+        pipeline._embedding_store = EmbeddingStore.from_cached_data(
+            vectors,
+            texts,
+            metadata,
+        )
+        pipeline._model_loaded = True
+        return pipeline
     
     @property
     def embedding_store(self):
@@ -529,6 +553,14 @@ class RagPipeline:
             >>> result = pipeline.process_query("What is machine learning?", k=5)
             >>> print(result['response'])
         """
+        if allow_external_research:
+            from src.config import is_offline_mode
+
+            if is_offline_mode():
+                raise RuntimeError(
+                    "External research is disabled in offline mode."
+                )
+
         retrieved = self.retrieve(query, k=k, min_similarity=min_similarity)
         relevant_local = []
         for item in retrieved:

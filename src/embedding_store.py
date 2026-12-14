@@ -57,6 +57,7 @@ class EmbeddingStore:
         self._store_size = 0
         self._texts: List[str] = []
         self._metadata: List[Dict[str, Any]] = []
+        self._vectors: List[np.ndarray] = []
         self._embedding_model = None
         
         # Initialize FAISS index with flat index for CPU (good for smaller datasets)
@@ -160,6 +161,9 @@ class EmbeddingStore:
         
         # Add to FAISS index
         self._index.add(embeddings)
+        self._vectors.extend(
+            np.asarray(embedding, dtype=np.float32) for embedding in embeddings
+        )
         self._texts.extend(texts)
         self._metadata.extend(metadata for _, metadata in all_chunks)
         
@@ -255,7 +259,44 @@ class EmbeddingStore:
         self._store_size = 0
         self._texts.clear()
         self._metadata.clear()
+        self._vectors.clear()
         return True
+
+    def export_cached_data(
+        self,
+    ) -> tuple[np.ndarray, List[str], List[Dict[str, Any]]]:
+        """Return vectors, text, and metadata for persistent caching."""
+        vectors = (
+            np.asarray(self._vectors, dtype=np.float32)
+            if self._vectors
+            else np.empty((0, self.dimension), dtype=np.float32)
+        )
+        return vectors.copy(), list(self._texts), list(self._metadata)
+
+    @classmethod
+    def from_cached_data(
+        cls,
+        vectors: np.ndarray,
+        texts: List[str],
+        metadata: List[Dict[str, Any]],
+        device: str = "cpu",
+    ) -> "EmbeddingStore":
+        """Create a store from vectors persisted by the knowledge cache."""
+        vectors = np.asarray(vectors, dtype=np.float32)
+        if vectors.ndim != 2:
+            raise ValueError("Cached vectors must be a two-dimensional array")
+        if len(vectors) != len(texts) or len(texts) != len(metadata):
+            raise ValueError("Cached vectors, texts, and metadata must align")
+        store = cls(dimension=vectors.shape[1], device=device)
+        if len(vectors):
+            store._index.add(vectors)
+            store._vectors.extend(
+                np.asarray(vector, dtype=np.float32) for vector in vectors
+            )
+        store._store_size = len(vectors)
+        store._texts = list(texts)
+        store._metadata = list(metadata)
+        return store
     
     def get_store_stats(self) -> Dict[str, Any]:
         """Get statistics about the embedding store.

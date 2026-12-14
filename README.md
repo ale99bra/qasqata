@@ -5,25 +5,30 @@ is used only when `LLM_PROVIDER=openai` and `OPENAI_API_KEY` are configured.
 An unavailable Ollama backend produces an error and never triggers a paid-API
 fallback. Embeddings use the configured Sentence Transformers model locally.
 
+`OFFLINE=true` is the default fail-closed mode. It prevents OpenAI client
+creation, external research, general-knowledge collection, remote Ollama hosts,
+and embedding-model downloads. The embedding model must already exist in the
+project-local Hugging Face cache.
+
 ## Setup
 
-1. Create and activate a project virtual environment, then install dependencies:
+1. Install [uv](https://docs.astral.sh/uv/) and create a locked environment:
 
     #### PowerShell
 
    ```powershell
-   py -3.12 -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   python -m pip install -r requirements.txt
+   uv sync --locked --python 3.14
    ```
 
     #### Bash
 
    ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
+   uv sync --locked --python 3.14
    ```
+
+   The project metadata requires Python 3.11 or newer. CI tests Python 3.11 and
+   3.14. `requirements.txt` remains available for legacy pip users, but
+   `pyproject.toml` plus `uv.lock` is the reproducible dependency source of truth.
 
 2. Copy `.env.example` to `.env` and adjust the Ollama host/model if needed.
 3. Pull the default model and start Ollama:
@@ -43,8 +48,16 @@ fallback. Embeddings use the configured Sentence Transformers model locally.
 
    Alternatively, run `python api/main.py` to start it without reload.
 
-The first indexing/query operation downloads the embedding model if it is not
-already cached locally.
+The first online model preparation downloads the embedding model into
+`./.cache/huggingface`. Run once with `OFFLINE=false`, then verify the cache
+with `OFFLINE=true`. If the cache is missing, offline mode fails with an
+instruction to prepare the model while online instead of attempting a download.
+
+The vector knowledge bank is persisted in `./.cache/knowledge`. On startup, the
+system validates source-file hashes, embedding-model name, chunk settings, and
+cache format. A valid cache is loaded without re-embedding; changed sources or
+configuration cause a full rebuild. The cache is ignored by Git and contains
+derived representations of local documents.
 
 ## Tests
 
@@ -53,13 +66,13 @@ Run the test suite from the project root:
 #### PowerShell
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q
+uv run python -m pytest -q
 ```
 
 #### Bash
 
 ```bash
-.venv/bin/python -m pytest -q
+uv run python -m pytest -q
 ```
 
 GitHub Actions runs the same test suite on pushes and pull requests.
