@@ -41,6 +41,39 @@ def test_embedding_store_retrieves_chunk_and_document_metadata(monkeypatch):
     assert results[0].distance == pytest.approx(0.0)
 
 
+def test_embedding_store_reranks_exact_lexical_match(monkeypatch):
+    class FakeEmbeddingModel:
+        def encode(self, texts, **_kwargs):
+            vectors = np.zeros((len(texts), 384), dtype=np.float32)
+            vectors[:, 0] = 1.0
+            return vectors
+
+    monkeypatch.setattr(config, "get_embedding_model", FakeEmbeddingModel)
+    store = EmbeddingStore(dimension=384)
+    store.add_documents(
+        [
+            {
+                "content": "Unrelated GTA article.",
+                "metadata": {"file_path": "documents/gta.md"},
+            },
+            {
+                "content": "Alessio Branda worked at ESA.",
+                "metadata": {"file_path": "documents/cv.pdf"},
+            },
+        ],
+        chunk_size=100,
+        chunk_overlap=10,
+    )
+
+    results = store.search(
+        "What did Alessio Branda do at ESA?",
+        k=1,
+    )
+
+    assert results[0].metadata["file_path"] == "documents/cv.pdf"
+    assert results[0].lexical_score > 0.0
+
+
 def test_add_documents_can_clear_lazily_created_store(monkeypatch):
     class FakeStore:
         def __init__(self, **_kwargs):
@@ -520,7 +553,7 @@ def test_weak_local_match_forces_research_and_is_not_answer_context(monkeypatch)
         "retrieve",
         lambda *_args, **_kwargs: [{
             "content": "Grand Theft Auto VI is an upcoming game.",
-            "distance": 1.3103,
+            "distance": 1.6001,
             "metadata": {"file_path": "documents/general_knowledge/gta_6.md"},
         }],
     )
@@ -572,7 +605,7 @@ def test_weak_local_match_abstains_when_external_research_is_off(monkeypatch):
         "retrieve",
         lambda *_args, **_kwargs: [{
             "content": "Grand Theft Auto VI is an upcoming game.",
-            "distance": 1.3103,
+            "distance": 1.6001,
             "metadata": {"file_path": "documents/general_knowledge/gta_6.md"},
         }],
     )
@@ -585,6 +618,91 @@ def test_weak_local_match_abstains_when_external_research_is_off(monkeypatch):
     assert result["context_chunks"] == []
     assert "I couldn't support an answer" in result["response"]
     assert result["model_used"] is None
+
+
+def test_cv_like_low_score_is_accepted_as_local_evidence(monkeypatch):
+    class FakeClient:
+        def chat(self, *, think=None, **kwargs):
+            return SimpleNamespace(
+                message=SimpleNamespace(
+                    content="Alessio Branda worked at ESA "
+                    "(Alessio_Branda_CV.pdf:page 1)."
+                )
+            )
+
+    monkeypatch.setattr(
+        config,
+        "get_llm",
+        lambda: {
+            "client": FakeClient(),
+            "model": "llama3.1",
+            "provider": "ollama",
+        },
+    )
+    monkeypatch.setattr(
+        RagPipeline,
+        "retrieve",
+        lambda *_args, **_kwargs: [{
+            "content": "Alessio Branda worked at ESA.",
+            "distance": 1.294,
+            "lexical_score": 1.0,
+            "metadata": {
+                "file_path": "documents/Alessio_Branda_CV.pdf",
+                "page": 1,
+            },
+        }],
+    )
+
+    result = RagPipeline().process_query(
+        "What did Alessio Branda do at ESA?",
+        allow_external_research=False,
+    )
+
+    assert result["context_chunks"]
+    assert result["model_used"] == "ollama/llama3.1"
+    assert "worked at ESA" in result["response"]
+
+
+def test_cv_education_low_score_is_accepted_with_lexical_match(monkeypatch):
+    class FakeClient:
+        def chat(self, *, think=None, **kwargs):
+            return SimpleNamespace(
+                message=SimpleNamespace(
+                    content="The CV lists a Master's degree "
+                    "(Alessio_Branda_CV.pdf:page 2)."
+                )
+            )
+
+    monkeypatch.setattr(
+        config,
+        "get_llm",
+        lambda: {
+            "client": FakeClient(),
+            "model": "llama3.1",
+            "provider": "ollama",
+        },
+    )
+    monkeypatch.setattr(
+        RagPipeline,
+        "retrieve",
+        lambda *_args, **_kwargs: [{
+            "content": "Master's degree in Astronomy and Astrophysics.",
+            "distance": 1.6004,
+            "lexical_score": 0.4834,
+            "metadata": {
+                "file_path": "documents/Alessio_Branda_CV.pdf",
+                "page": 2,
+            },
+        }],
+    )
+
+    result = RagPipeline().process_query(
+        "What degree did Alessio Branda earn?",
+        allow_external_research=False,
+    )
+
+    assert result["context_chunks"]
+    assert "Master's degree" in result["response"]
 
 
 def test_ollama_failure_never_uses_openai(monkeypatch):

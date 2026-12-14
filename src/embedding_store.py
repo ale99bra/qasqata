@@ -6,6 +6,7 @@ for efficient similarity search operations in a RAG system.
 
 import faiss
 import numpy as np
+import re
 from typing import List, Optional, Dict, Any
 from dataclasses import dataclass, field
 
@@ -16,6 +17,7 @@ class SearchResult:
     content: str
     distance: float
     metadata: Dict[str, Any] = field(default_factory=dict)
+    lexical_score: float = 0.0
 
 
 class EmbeddingStore:
@@ -212,12 +214,11 @@ class EmbeddingStore:
         query_embedding = query_embedding.astype(np.float32).reshape(1, -1)
         
         # Search in FAISS index
-        distances, indices = self._index.search(
-            query_embedding, min(k, self._store_size)
-        )
+        candidate_count = min(max(k * 4, k), self._store_size)
+        distances, indices = self._index.search(query_embedding, candidate_count)
         
         # Filter by thresholds if provided
-        filtered_results = []
+        candidates = []
         
         for dist, idx in zip(distances[0], indices[0]):
             if idx < 0:
@@ -227,15 +228,97 @@ class EmbeddingStore:
                 continue
             if threshold_distance is not None and dist > threshold_distance:
                 continue
-            
-            result = SearchResult(
-                content=self._store_text(int(idx)),
-                distance=float(dist),
-                metadata=self._reconstruct_metadata(int(idx))
-            )
-            filtered_results.append(result)
-        
-        return filtered_results[:k]
+            candidates.append((int(idx), float(dist), similarity))
+
+        lexical_scores = self._lexical_scores(query, [
+            index for index, _, _ in candidates
+        ])
+        filtered_results = []
+        for index, distance, similarity in candidates:
+            lexical_score = lexical_scores[index]
+            hybrid_score = similarity + 0.25 * lexical_score
+            filtered_results.append((
+                hybrid_score,
+                SearchResult(
+                    content=self._store_text(index),
+                    distance=distance,
+                    metadata=self._reconstruct_metadata(index),
+                    lexical_score=lexical_score,
+                ),
+            ))
+
+        filtered_results.sort(key=lambda item: item[0], reverse=True)
+        return [result for _, result in filtered_results[:k]]
+
+    def _lexical_scores(
+        self,
+        query: str,
+        candidate_indices: List[int],
+    ) -> Dict[int, float]:
+        """Return normalized BM25 scores for candidate chunks."""
+        stop_words = {
+            "a", "an", "and", "are", "at", "by", "did", "do", "does",
+            "for", "from", "how", "i", "in", "is", "my", "of", "on",
+            "or", "the", "to", "what", "when", "where", "which", "who",
+            "with", "you", "your",
+        }
+
+        def tokenize(text: str) -> List[str]:
+            return [
+                token
+                for token in re.findall(r"[a-z0-9]+", text.lower())
+                if token not in stop_words
+            ]
+
+        query_terms = tokenize(query)
+        if not query_terms:
+            return {index: 0.0 for index in candidate_indices}
+
+        document_terms = [tokenize(text) for text in self._texts]
+        document_frequency: Dict[str, int] = {}
+        for terms in document_terms:
+            for term in set(terms):
+                document_frequency[term] = document_frequency.get(term, 0) + 1
+
+        average_length = (
+            sum(len(terms) for terms in document_terms) / len(document_terms)
+            if document_terms
+            else 1.0
+        )
+        raw_scores: Dict[int, float] = {}
+        for index in candidate_indices:
+            terms = document_terms[index]
+            term_frequency: Dict[str, int] = {}
+            for term in terms:
+                term_frequency[term] = term_frequency.get(term, 0) + 1
+            score = 0.0
+            for term in query_terms:
+                frequency = term_frequency.get(term, 0)
+                if frequency == 0:
+                    continue
+                inverse_document_frequency = np.log(
+                    (len(document_terms) + 1)
+                    / (document_frequency.get(term, 0) + 1)
+                ) + 1.0
+                denominator = frequency + 1.2 * (
+                    1.0 - 0.75
+                    + 0.75 * len(terms) / average_length
+                )
+                score += (
+                    inverse_document_frequency
+                    * frequency
+                    * 2.2
+                    / denominator
+                )
+            raw_scores[index] = float(score)
+
+        maximum = max(raw_scores.values(), default=0.0)
+        if maximum == 0.0:
+            return {index: 0.0 for index in candidate_indices}
+        return {
+            index: score / maximum
+            for index, score in raw_scores.items()
+        }
     
     def _reconstruct_metadata(self, idx: int) -> Dict[str, Any]:
         """Return metadata associated with a stored vector."""

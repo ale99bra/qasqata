@@ -10,7 +10,7 @@ import inspect
 import math
 from typing import List, Optional, Dict, Any
 
-MIN_LOCAL_EVIDENCE_SIMILARITY = 0.45
+MIN_LOCAL_EVIDENCE_SIMILARITY = 0.15
 
 
 def format_answer_with_sources(answer: str, citations: List[str]) -> str:
@@ -168,7 +168,8 @@ class RagPipeline:
             {
                 'content': result.content,
                 'distance': result.distance,
-                'metadata': result.metadata
+                'metadata': result.metadata,
+                'lexical_score': result.lexical_score,
             }
             for result in results
         ]
@@ -571,7 +572,14 @@ class RagPipeline:
             if not math.isfinite(distance):
                 continue
             similarity = max(0.0, min(1.0, 1.0 - distance / 2.0))
-            if similarity >= MIN_LOCAL_EVIDENCE_SIMILARITY:
+            lexical_score = float(item.get("lexical_score", 0.0))
+            if (
+                similarity >= 0.45
+                or (
+                    similarity >= MIN_LOCAL_EVIDENCE_SIMILARITY
+                    and lexical_score > 0.0
+                )
+            ):
                 relevant_local.append(item)
 
         research_sources: List[Dict[str, Any]] = []
