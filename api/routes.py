@@ -10,10 +10,8 @@ from typing import Any, Dict, List, Literal, Tuple
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from openai import APIError
 from pydantic import BaseModel, Field
-    
-class OnlineModeResponse(BaseModel):
-    is_offline: bool = True  # Default to offline mode
-    
+
+from populate_general_knowledge import Fetcher, collect_topic, slugify
 from src.config import (
     get_embedding_model_identity,
     get_llm,
@@ -26,7 +24,10 @@ from src.knowledge_sources import (
     wikipedia_attribution_metadata,
 )
 from src.rag_pipeline import RagPipeline, format_answer_with_sources
-from populate_general_knowledge import Fetcher, collect_topic, slugify
+
+
+class OnlineModeResponse(BaseModel):
+    is_offline: bool = True  # Default to offline mode
 
 router = APIRouter()
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -401,6 +402,11 @@ def query(request: QueryRequest) -> Dict[str, Any]:
         )
     except (ConnectionError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except APIError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"LLM provider returned an API error: {exc}",
+        ) from exc
     except (FileNotFoundError, PermissionError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

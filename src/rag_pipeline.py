@@ -326,7 +326,7 @@ class RagPipeline:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                max_tokens=max_tokens,
+                max_completion_tokens=max_tokens,
             )
             response_text = completion.choices[0].message.content or ""
         else:
@@ -414,7 +414,7 @@ class RagPipeline:
             completion = llm["client"].chat.completions.create(
                 model=llm["model"],
                 messages=messages,
-                max_tokens=120,
+                max_completion_tokens=120,
                 response_format={"type": "json_object"},
             )
             decision_text = completion.choices[0].message.content or ""
@@ -484,7 +484,7 @@ class RagPipeline:
             completion = llm["client"].chat.completions.create(
                 model=llm["model"],
                 messages=messages,
-                max_tokens=80,
+                max_completion_tokens=80,
                 response_format={"type": "json_object"},
             )
             rewrite_text = completion.choices[0].message.content or ""

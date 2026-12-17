@@ -114,10 +114,8 @@ def _setup_cli_provider():
     elif cli_model and os.environ["LLM_PROVIDER"].lower() == "openai":
         os.environ["OPENAI_MODEL"] = cli_model
 
-    if cli_online_mode == True:
-        os.environ["OFFLINE"] = "false"
-    elif cli_online_mode == False:
-        os.environ["OFFLINE"] = "true"
+    if cli_online_mode is not None:
+        os.environ["OFFLINE"] = "false" if cli_online_mode else "true"
 
 if __package__:
     from .routes import router
