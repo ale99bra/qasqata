@@ -31,6 +31,7 @@ Thumbs.db
 # Environment (keep .env.example)
 .env
 .env.*
+!.env.example
 
 # Documents (keep README.md, exclude files from indexing)
 documents/*
