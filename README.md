@@ -438,8 +438,9 @@ curl -X POST http://127.0.0.1:8000/upload \
   -F "directory=documents/topic/subject_name"
 ```
 
-Collect general-knowledge articles through the API. Dry-run is on by default;
-set it to `false` to save files:
+Collect general-knowledge articles through the API. Dry-run is on by default; 
+shows if articles are available for collection.
+Set it to `false` to save files:
 
 #### PowerShell
 
@@ -481,22 +482,21 @@ sources and their terms.
 ## Populate general knowledge
 
 `populate_general_knowledge.py` defaults to Wikidata and Wikipedia. Use
-`--sources wikidata` to exclude Wikipedia. The CLI writes files by default, so
-use `--dry-run` to preview safely:
+`--sources wikidata` to exclude Wikipedia:
 
 #### PowerShell
 
 ```powershell
-python populate_general_knowledge.py --topic "stellar evolution" --num-articles 3 --dry-run
-python populate_general_knowledge.py --topics astronomy,physics --dry-run
+python populate_general_knowledge.py --topic "stellar evolution" --num-articles 3
+python populate_general_knowledge.py --topics astronomy,physics
 python populate_general_knowledge.py --topic "stellar evolution" --sources wikidata
 ```
 
 #### Bash
 
 ```bash
-.venv/bin/python populate_general_knowledge.py --topic "stellar evolution" --num-articles 3 --dry-run
-.venv/bin/python populate_general_knowledge.py --topics astronomy,physics --dry-run
+.venv/bin/python populate_general_knowledge.py --topic "stellar evolution" --num-articles 3
+.venv/bin/python populate_general_knowledge.py --topics astronomy,physics
 .venv/bin/python populate_general_knowledge.py --topic "stellar evolution" --sources wikidata
 ```
 
