@@ -70,6 +70,20 @@ class TestParseCliArgs:
 class TestIntegration:
     """Integration tests verifying both modules work together."""
 
+    @pytest.mark.parametrize(
+        ("flag", "expected"),
+        [("--online", "false"), ("--offline", "true")],
+    )
+    def test_cli_online_mode_sets_offline_env(self, monkeypatch, flag, expected):
+        monkeypatch.delenv("OFFLINE", raising=False)
+
+        with patch.object(sys, "argv", ["test_script.py", flag]):
+            from api.main import _setup_cli_provider
+
+            _setup_cli_provider()
+
+        assert os.environ["OFFLINE"] == expected
+
     def test_cli_provider_overrides_env_var(self, monkeypatch):
         """Test CLI flag overrides environment variable value."""
 

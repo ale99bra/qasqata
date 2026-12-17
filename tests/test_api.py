@@ -5,8 +5,10 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from httpx import Request
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from openai import APIError
 
 from api import routes
 from api.main import app
@@ -326,6 +328,25 @@ def test_query_fails_fast_when_model_is_unavailable(monkeypatch, tmp_path):
     assert response.json()["detail"]["status"] == "unhealthy"
     assert response.json()["detail"]["provider"] == "ollama"
     assert "Failed to connect to Ollama" in response.json()["detail"]["error"]
+
+
+def test_query_maps_openai_api_errors_to_bad_gateway(monkeypatch, tmp_path):
+    class FailingPipeline:
+        def process_query(self, *_args, **_kwargs):
+            raise APIError(
+                "provider rejected the request",
+                request=Request("POST", "https://api.openai.com/v1/chat/completions"),
+                body=None,
+            )
+
+    monkeypatch.setattr(routes, "_resolve_docs_path", lambda _: tmp_path)
+    monkeypatch.setattr(routes, "health", lambda: None)
+    monkeypatch.setattr(routes, "_load_pipeline", lambda _directory: FailingPipeline())
+
+    response = client.post("/query", json={"question": "A test query"})
+
+    assert response.status_code == 502
+    assert "provider" in response.json()["detail"].lower()
 
 
 def test_collection_api_defaults_to_wikidata_and_wikipedia():

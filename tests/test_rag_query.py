@@ -165,6 +165,50 @@ def test_generation_without_sources_abstains_without_calling_the_llm(monkeypatch
     assert result["model_used"] is None
 
 
+def test_openai_generation_uses_max_completion_tokens(monkeypatch):
+    captured = {}
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content="The headquarters are in Paris.")
+                    )
+                ]
+            )
+
+    class FakeChat:
+        completions = FakeCompletions()
+
+    class FakeClient:
+        chat = FakeChat()
+
+    monkeypatch.setattr(
+        config,
+        "get_llm",
+        lambda: {
+            "client": FakeClient(),
+            "model": "gpt-6-luna",
+            "provider": "openai",
+        },
+    )
+
+    result = RagPipeline().generate_response(
+        "Where are the headquarters?",
+        [{
+            "content": "The headquarters are in Paris.",
+            "metadata": {"file_path": "company.pdf", "page": 1},
+        }],
+        max_tokens=321,
+    )
+
+    assert result["response"]
+    assert captured["max_completion_tokens"] == 321
+    assert "max_tokens" not in captured
+
+
 def test_process_query_uses_model_knowledge_only_after_explicit_opt_in(monkeypatch):
     captured = {}
 
