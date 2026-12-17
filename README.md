@@ -1,9 +1,9 @@
 # RAG System
 
-A local-first document RAG API. Ollama is the default inference provider; OpenAI
-is used only when `LLM_PROVIDER=openai` and `OPENAI_API_KEY` are configured.
-An unavailable Ollama backend produces an error and never triggers a paid-API
-fallback. Embeddings use the configured Sentence Transformers model locally.
+A local-first document RAG API built with **FastAPI**. Uses **FAISS** (CPU/HNSW index) as the vector store with **sentence-transformers** for local embeddings. Documents are chunked into 500-character pieces with 50-character overlap, then embedded using a Sentence Transformers model (default config loaded from `.env`).
+
+Ollama is the default inference provider; OpenAI is used only when `LLM_PROVIDER=openai` and `OPENAI_API_KEY` are configured.
+An unavailable Ollama backend produces an error and never triggers a paid-API fallback. Embeddings use the configured Sentence Transformers model locally.
 
 `OFFLINE=true` is the default fail-closed mode. It prevents OpenAI client
 creation, external research, general-knowledge collection, remote Ollama hosts,
