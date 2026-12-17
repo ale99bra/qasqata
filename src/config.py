@@ -20,6 +20,14 @@ def _resolve_cache_path(environment_name: str) -> None:
     """Resolve relative Hugging Face cache paths from the project root."""
     configured = os.getenv(environment_name)
     if not configured:
+        # Try loading from .env file in PROJECT_ROOT
+        env_path = PROJECT_ROOT / ".env"
+        try:
+            import dotenv
+            dotenv.load_dotenv(dotenv_path=str(env_path))
+        except Exception:
+            pass  # Fall through to empty string
+    if not configured:
         return
     cache_path = Path(configured).expanduser()
     if not cache_path.is_absolute():
