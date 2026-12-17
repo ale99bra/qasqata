@@ -11,12 +11,11 @@ from typing import Optional, Dict, Any
 from urllib.parse import urlparse
 from dotenv import load_dotenv
 
-load_dotenv()
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(dotenv_path=PROJECT_ROOT / ".env", override=False)
 
 
-def _resolve_cache_path(environment_name: str) -> None:
+def _resolve_cache_path(environment_name: str, default: str) -> None:
     """Resolve relative Hugging Face cache paths from the project root."""
     configured = os.getenv(environment_name)
     if not configured:
@@ -27,16 +26,17 @@ def _resolve_cache_path(environment_name: str) -> None:
             dotenv.load_dotenv(dotenv_path=str(env_path))
         except Exception:
             pass  # Fall through to empty string
+        configured = os.getenv(environment_name)
     if not configured:
-        return
+        configured = default
     cache_path = Path(configured).expanduser()
     if not cache_path.is_absolute():
         cache_path = PROJECT_ROOT / cache_path
     os.environ[environment_name] = str(cache_path.resolve())
 
 
-_resolve_cache_path("HF_HOME")
-_resolve_cache_path("HF_HUB_CACHE")
+_resolve_cache_path("HF_HOME", "./.cache/huggingface")
+_resolve_cache_path("HF_HUB_CACHE", "./.cache/huggingface/hub")
 
 from openai import OpenAI  # noqa: E402
 import ollama  # noqa: E402

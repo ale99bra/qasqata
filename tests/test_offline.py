@@ -1,6 +1,7 @@
 import pytest
 import subprocess
 import sys
+import os
 from pathlib import Path
 
 import src.config as config
@@ -149,22 +150,30 @@ def test_embedding_model_identity_fetches_only_when_local_cache_missing(
 
 
 def test_config_loads_project_hugging_face_cache_before_hub_import():
+    env = os.environ.copy()
+    env.pop("HF_HOME", None)
+    env.pop("HF_HUB_CACHE", None)
+    env.pop("HF_ENDPOINT", None)
+
     result = subprocess.run(
         [
             sys.executable,
             "-c",
             (
-                "from src.config import get_embedding_model_identity; "
+                "import src.config as config; "
                 "from huggingface_hub.constants import HF_HUB_CACHE; "
                 "import os; "
+                "config.snapshot_download = lambda *_args, **_kwargs: '/cache/snapshots/abc123'; "
                 "print(os.getenv('HF_HOME')); "
                 "print(HF_HUB_CACHE); "
-                "print(get_embedding_model_identity())"
+                "print(config.get_embedding_model_identity())"
             ),
         ],
         check=True,
         capture_output=True,
         text=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
     )
 
     lines = result.stdout.splitlines()
