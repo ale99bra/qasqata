@@ -1,3 +1,7 @@
+![Python Version](https://img.shields.io/badge/python-3.11+-blue.svg)
+![GitHub Actions Tests](https://github.com/ale99bra/qasqata/actions/workflows/tests.yml/badge.svg)
+![License](https://img.shields.io/badge/license-MIT-green.svg)
+
 # Qasqata
 
 **Qasqata** is a local-first retrieval-augmented generation (RAG) application
@@ -687,4 +691,8 @@ python api/main.py --provider invalid
 - If Ollama is unavailable, start `ollama serve`, verify `OLLAMA_HOST`, and pull
   the configured model with `ollama pull <model>`.
 - Make sure the configured Ollama model name matches a model installed locally.
+
+## Author
+
+**Alessio Branda** - [GitHub Profile](https://github.com/ale99bra)
 
