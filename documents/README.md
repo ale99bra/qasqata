@@ -1,6 +1,6 @@
 # Documents
 
-Place company materials in a per-company folder, for example `documents/company_name/`.
+Place general-purpose materials in topic folders, for example `documents/topic_name/`.
 The API currently accepts PDF, TXT, Markdown, DOCX, and RTF files.
 PDFs are split by page so retrieval citations can identify the source page.
 Files in subfolders are indexed recursively.

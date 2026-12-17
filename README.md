@@ -12,7 +12,7 @@ project-local Hugging Face cache.
 
 ## Setup
 
-1. Install [uv](https://docs.astral.sh/uv/) and create a locked environment:
+  1. Install [uv](https://docs.astral.sh/uv/) and create a locked environment:
 
     #### PowerShell
 
@@ -27,11 +27,11 @@ project-local Hugging Face cache.
    ```
 
    The project metadata requires Python 3.11 or newer. CI tests Python 3.11 and
-   3.14. `pyproject.toml` plus `uv.lock` is the reproducible dependency source
-   of truth. `requirements.txt` is a generated runtime-only compatibility export
-   for legacy pip users and is checked against `uv.lock` in CI.
+   3.14. **This project requires `>=3.11` — upgrade your interpreter if needed.** `pyproject.toml` plus `uv.lock` is the reproducible dependency source of truth. `requirements.txt` is a generated runtime-only compatibility export for legacy pip users and is checked against `uv.lock` in CI.
 
 2. Copy `.env.example` to `.env` and adjust the Ollama host/model if needed.
+   **Typical settings:** `LLM_PROVIDER=ollama`, `OLLAMA_HOST=localhost`, `OLLAMA_MODEL=llama3.1`.
+   See the example below for all available options.
 3. Pull the default model and start Ollama:
 
    ```powershell
@@ -51,14 +51,14 @@ project-local Hugging Face cache.
 
 The first online model preparation downloads the embedding model into
 `./.cache/huggingface`. Run once with `OFFLINE=false`, then verify the cache
-with `OFFLINE=true`. If the cache is missing, offline mode fails with an
-instruction to prepare the model while online instead of attempting a download.
+with `OFFLINE=true`. **Warning:** On the second run with `OFFLINE=true`, ensure the
+embedding model already exists in `.cache/huggingface/`. Otherwise, you'll need to set `OFFLINE=false` temporarily.
 
 The vector knowledge bank is persisted in `./.cache/knowledge`. On startup, the
 system validates source-file hashes, embedding-model name, chunk settings, and
 cache format. A valid cache is loaded without re-embedding; changed sources or
 configuration cause a full rebuild. The cache is ignored by Git and contains
-derived representations of local documents.
+**derived representations:** vector embeddings from all PDFs/chunks + metadata indices in SQLite format. Never modified except during cache rebuild.
 
 ## Tests
 
@@ -162,7 +162,7 @@ embedding model if it is not cached.
 Open [`http://127.0.0.1:8000/`](http://127.0.0.1:8000/) after starting the API.
 
 The interface lets you:
-- Ask questions against `documents/` or a company/topic subfolder; responses show the answer, model, source file, page when available, similarity score, and elapsed query time.
+- Ask questions against `documents/` or a topic/subject/topic subfolder; responses show the answer, model, source file, page when available, similarity score, and elapsed query time.
 - Navigate folder pickers that list existing document folders; custom paths remain available for new upload destinations.
 - Toggle options in the form to enable/disable features like public source search and general knowledge fallback.
 
@@ -234,7 +234,7 @@ Ask a question (the `docs_path` must be `documents/` or a subdirectory):
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/query `
   -H "Content-Type: application/json" `
-  -d '{"question":"What does this company do?","docs_path":"documents/company_name"}'
+  -d '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}'
 ```
 
 #### Bash
@@ -242,7 +242,7 @@ curl.exe -X POST http://127.0.0.1:8000/query `
 ```bash
 curl -X POST http://127.0.0.1:8000/query \
   -H "Content-Type: application/json" \
-  -d '{"question":"What does this company do?","docs_path":"documents/company_name"}'
+  -d '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}'
 ```
 
 For a terminal-friendly answer with formatted references, use
@@ -253,7 +253,7 @@ For a terminal-friendly answer with formatted references, use
 ```powershell
 $result = Invoke-RestMethod -Uri "http://127.0.0.1:8000/query" `
   -Method Post -ContentType "application/json" `
-  -Body '{"question":"What does this company do?","docs_path":"documents/company_name"}'
+  -Body '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}'
 $result.answer_with_sources
 ```
 
@@ -263,12 +263,12 @@ $result.answer_with_sources
 curl -s http://127.0.0.1:8000/query \
   -X POST \
   -H "Content-Type: application/json" \
-  -d '{"question":"What does this company do?","docs_path":"documents/company_name"}' | python3 -m json.tool
+  -d '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}' | python3 -m json.tool
 # Or with jq for JSONP-style response:
 # curl -s http://127.0.0.1:8000/query \
 #   -X POST \
 #   -H "Content-Type: application/json" \
-#   -d '{"question":"What does this company do?","docs_path":"documents/company_name"}' | jq '.answer_with_sources'
+#   -d '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}' | jq '.answer_with_sources'
 ```
 
 For an explicit per-query public-source search opt-in:
@@ -333,16 +333,16 @@ Upload one or more files using the same multipart `file` field. The optional
 
 ```powershell
 curl.exe -X POST http://127.0.0.1:8000/upload `
-  -F "file=@company_info.pdf" `
-  -F "directory=documents/company_name"
+  -F "file=@topic/subject_info.pdf" `
+  -F "directory=documents/topic/subject_name"
 ```
 
 #### Bash
 
 ```bash
 curl -X POST http://127.0.0.1:8000/upload \
-  -F "file=@company_info.pdf" \
-  -F "directory=documents/company_name"
+  -F "file=@topic/subject_info.pdf" \
+  -F "directory=documents/topic/subject_name"
 ```
 
 Collect general-knowledge articles through the API. Dry-run is on by default;
@@ -473,7 +473,7 @@ Examples:
 python api/main.py --provider ollama
 
 # Use Ollama with specific model (validated at startup)
-python api/main.py --provider ollama --model qwen3.5:4b-q4_K_M
+python api/main.py --provider ollama --model qwen2.5:3b
 
 # Validate model selection
 python api/main.py --provider ollama --model nonexistent-model
@@ -493,3 +493,4 @@ python api/main.py --provider invalid
 - If Ollama is unavailable, start `ollama serve`, verify `OLLAMA_HOST`, and pull
   the configured model with `ollama pull <model>`.
 - Make sure the configured Ollama model name matches a model installed locally.
+

@@ -120,7 +120,7 @@
         <p class="intro">Answers use cited evidence by default. References are rendered separately below with attribution, links, file paths, and similarity scores; terminal/API clients can use the formatted answer with its sources.</p>
         <form id="query-form">
           <label for="question">Question</label>
-          <textarea id="question" name="question" required placeholder="What does this company do?"></textarea>
+          <textarea id="question" name="question" required placeholder="What is stellar evolution?"></textarea>
           <label for="docs-path">Documents folder</label>
           <select id="docs-path" name="docs_path" required>
             <option value="documents" selected>documents</option>
@@ -128,7 +128,7 @@
           </select>
           <div id="docs-path-custom-wrap" hidden>
             <label for="docs-path-custom">Custom documents folder</label>
-            <input id="docs-path-custom" type="text" placeholder="documents/company_name">
+            <input id="docs-path-custom" type="text" placeholder="documents/stellar_evolution, astronomy, biology">
           </div>
           <p id="folder-status" class="hint" role="status" aria-live="polite">Loading folders…</p>
           <p class="hint">Choose an existing folder or select <em>Custom path…</em> to enter one.</p>
@@ -178,7 +178,7 @@
             </select>
             <div id="upload-directory-custom-wrap" hidden>
               <label for="upload-directory-custom">New folder path</label>
-              <input id="upload-directory-custom" type="text" placeholder="documents/company_name">
+              <input id="upload-directory-custom" type="text" placeholder="documents/stellar_evolution, astronomy">
             </div>
             <p class="hint">Choose an existing folder or enter a new path under <code>documents/</code>. Existing filenames are not overwritten.</p>
             <button id="upload-button" type="submit">Upload and index</button>
