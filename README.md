@@ -1,6 +1,8 @@
-# RAG System
+# Qasqata
 
-A local-first document RAG API built with **FastAPI**. Uses **FAISS** (CPU/HNSW index) as the vector store with **sentence-transformers** for local embeddings. Documents are chunked into 500-character pieces with 50-character overlap, then embedded using a Sentence Transformers model (default config loaded from `.env`).
+**Qasqata** is a local-first document search and answering engine for applications needing intelligent retrieval-augmented generation. Documents are chunked into 500-character pieces with 50-character overlap, then embedded using a Sentence Transformers model (default config loaded from `.env`).
+
+Local documents are indexed locally by default. Online research features (OpenAI queries, general knowledge collection) require explicit configuration and do not automatically access external networks.
 
 Ollama is the default inference provider; OpenAI is used only when `LLM_PROVIDER=openai` and `OPENAI_API_KEY` are configured.
 An unavailable Ollama backend produces an error and never triggers a paid-API fallback. Embeddings use the configured Sentence Transformers model locally.
