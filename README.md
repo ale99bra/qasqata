@@ -32,7 +32,7 @@ project-local Hugging Face cache.
    3.14. **This project requires `>=3.11` — upgrade your interpreter if needed.** `pyproject.toml` plus `uv.lock` is the reproducible dependency source of truth. `requirements.txt` is a generated runtime-only compatibility export for legacy pip users and is checked against `uv.lock` in CI.
 
 2. Copy `.env.example` to `.env` and adjust the Ollama host/model if needed.
-   **Typical settings:** `LLM_PROVIDER=ollama`, `OLLAMA_HOST=localhost`, `OLLAMA_MODEL=llama3.1`.
+   **Typical settings:** `LLM_PROVIDER=ollama`, `OLLAMA_HOST=http://localhost:11434`, `OLLAMA_DEFAULT_MODEL=llama3.1`.
    See the example below for all available options.
 3. Pull the default model and start Ollama:
 
