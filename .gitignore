@@ -1,9 +1,37 @@
+﻿# Python and virtual environments\n__pycache__/
+*.py[cod]
+venv/
+.venv/
+ENV/
+
+# pytest cache
+.pytest_cache/
+
+# ruff cache
+.ruff_cache/
+
+# IDE configs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Logs and debugging
+*.log
+
+# Hugging Face cache
+.cache/huggingface/
+.cache/knowledge/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment (keep .env.example)
 .env
 .env.*
-!.env.example
-.venv/
-.cache/
-__pycache__/
-*.py[cod]
+
+# Documents (keep README.md, exclude files from indexing)
 documents/*
 !documents/README.md
