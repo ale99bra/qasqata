@@ -33,7 +33,7 @@ def test_homepage_serves_lightweight_ui():
 
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert "RAG Knowledge Desk" in response.text
+    assert "Qasqata - Intelligent Document Search" in response.text
     assert '<select id="docs-path" name="docs_path"' in response.text
     assert '<select id="upload-directory" name="directory"' in response.text
     assert 'id="query-duration"' in response.text
