@@ -1,20 +1,102 @@
 # Qasqata
 
-**Qasqata** is a local-first document search and answering engine for applications needing intelligent retrieval-augmented generation. Documents are chunked into 500-character pieces with 50-character overlap, then embedded using a Sentence Transformers model (default config loaded from `.env`).
+**Qasqata** is a local-first retrieval-augmented generation (RAG) application
+and HTTP API. It turns a folder of documents into a searchable knowledge base,
+retrieves relevant passages, and generates evidence-aware answers using a local
+or configured language model.
 
-Local documents are indexed locally by default. Online research features (OpenAI queries, general knowledge collection) require explicit configuration and do not automatically access external networks.
+It works in two ways:
 
-Ollama is the default inference provider; OpenAI is used only when `LLM_PROVIDER=openai` and `OPENAI_API_KEY` are configured.
-An unavailable Ollama backend produces an error and never triggers a paid-API fallback. Embeddings use the configured Sentence Transformers model locally.
+- **Standalone application:** open the included browser interface to upload
+  documents, choose a folder, ask questions, and review citations.
+- **Backend for another application:** call the FastAPI endpoints from a web
+  app, desktop app, script, or service.
 
-`OFFLINE=true` is the default fail-closed mode. It prevents OpenAI client
+Local documents are the default source. External research and OpenAI are
+explicit opt-ins and are disabled in the default offline mode. Ollama is the
+default model provider; an unavailable Ollama backend produces an error and
+does not silently fall back to a paid API.
+
+## Features
+
+- Search PDF, TXT, Markdown, DOCX, and RTF documents.
+- Split documents into overlapping chunks and index them with local embeddings.
+- Ask natural-language questions through a browser UI or API.
+- Cite retrieved files and PDF pages in answers.
+- Show source provenance, similarity scores, and query timing.
+- Upload files into document folders and rebuild the index incrementally.
+- Optionally search approved public sources: Wikipedia, Wikidata, and OpenAlex.
+- Optionally collect general-knowledge documents into a topic folder.
+- Use Ollama locally or OpenAI as an explicit provider opt-in.
+
+## How it works
+
+1. Documents are split into 500-character chunks with 50-character overlap.
+2. The chunks are embedded locally with Sentence Transformers.
+3. A query retrieves the most relevant chunks.
+4. The selected language model generates an answer from that evidence.
+5. The system returns the answer, citations, source metadata, model identity,
+   and research status.
+
+By default, answers require usable source evidence and abstain when evidence is
+insufficient. Model-only answers and external research must be enabled
+explicitly.
+
+`OFFLINE=true` is the default fail-closed setting. It prevents OpenAI client
 creation, external research, general-knowledge collection, remote Ollama hosts,
-and embedding-model downloads. The embedding model must already exist in the
-project-local Hugging Face cache.
+and embedding-model downloads. Run with `OFFLINE=false` only when intentionally
+preparing or using those features.
+
+## Architecture
+
+```text
+Browser UI / HTTP client
+          |
+          v
+FastAPI application
+  /health  /folders  /query  /upload  /collect
+          |
+          +--> Document parser
+          |      PDF / TXT / Markdown / DOCX / RTF
+          |
+          +--> Chunking + Sentence Transformers embeddings
+          |      |
+          |      v
+          |    FAISS retrieval
+          |      |
+          |      v
+          |    Knowledge cache
+          |
+          +--> Language model
+                 Ollama (default) / OpenAI (explicit opt-in)
+          |
+          +--> Optional public-source research
+                 Wikipedia / Wikidata / OpenAlex
+```
+
+The browser interface and external clients share the same FastAPI routes.
+Document parsing and retrieval are implemented under `src/`, while API routing
+and request validation are implemented under `api/`. Knowledge and embedding
+caches are persisted locally under `.cache/`; they are derived artifacts and are
+not stored in Git.
+
+## Quick start
+
+After Ollama and the Python environment are ready:
+
+```powershell
+uv sync --locked --python 3.14 --extra dev
+ollama pull qwen2.5:3b
+ollama serve
+uv run uvicorn api.main:app --reload
+```
+
+Then open [`http://127.0.0.1:8000/`](http://127.0.0.1:8000/) or call
+`GET /health`. The detailed setup, API, and provider instructions follow below.
 
 ## Setup
 
-  1. Install [uv](https://docs.astral.sh/uv/) and create a locked environment:
+1. Install [uv](https://docs.astral.sh/uv/) and create a locked environment:
 
     #### PowerShell
 
@@ -32,12 +114,12 @@ project-local Hugging Face cache.
    3.14. **This project requires `>=3.11` — upgrade your interpreter if needed.** `pyproject.toml` plus `uv.lock` is the reproducible dependency source of truth. `requirements.txt` is a generated runtime-only compatibility export for legacy pip users and is checked against `uv.lock` in CI.
 
 2. Copy `.env.example` to `.env` and adjust the Ollama host/model if needed.
-   **Typical settings:** `LLM_PROVIDER=ollama`, `OLLAMA_HOST=http://localhost:11434`, `OLLAMA_DEFAULT_MODEL=llama3.1`.
+   **Typical settings:** `LLM_PROVIDER=ollama`, `OLLAMA_HOST=http://localhost:11434`, `OLLAMA_DEFAULT_MODEL=qwen2.5:3b`.
    See the example below for all available options.
 3. Pull the default model and start Ollama:
 
    ```powershell
-   ollama pull llama3.1
+   ollama pull qwen2.5:3b
    ollama serve
    ```
 
@@ -164,7 +246,7 @@ embedding model if it is not cached.
 Open [`http://127.0.0.1:8000/`](http://127.0.0.1:8000/) after starting the API.
 
 The interface lets you:
-- Ask questions against `documents/` or a topic/subject/topic subfolder; responses show the answer, model, source file, page when available, similarity score, and elapsed query time.
+- Ask questions against `documents/` or a subfolder; responses show the answer, model, source file, page when available, similarity score, and elapsed query time.
 - Navigate folder pickers that list existing document folders; custom paths remain available for new upload destinations.
 - Toggle options in the form to enable/disable features like public source search and general knowledge fallback.
 
@@ -256,6 +338,16 @@ A successful response is shaped like this (content varies by retrieved sources):
 ```
 
 ## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/` | Serve the browser interface |
+| `GET` | `/health` | Report provider and backend health |
+| `GET` | `/folders` | List document folders under `documents/` |
+| `POST` | `/query` | Retrieve evidence and generate an answer |
+| `POST` | `/upload` | Upload and index one or more documents |
+| `POST` | `/collect` | Collect general-knowledge sources or preview collection |
+| `GET` | `/online-mode` | Report whether the system is offline |
 
 Check the selected backend:
 
