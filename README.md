@@ -206,12 +206,54 @@ Upload supported files (`.pdf`, `.txt`, `.md`, `.docx`, `.rtf`) to a folder unde
 
 #### Query Response Structure
 
-Each query returns:
-- The answer text
-- Local source paths/page numbers
-- External source metadata and rights information (when used)
-- Similarity scores
-- The selected model name
+The `/query` endpoint returns a JSON object with the following fields:
+
+**Primary answer fields:**
+- `answer` — Raw LLM response text
+- `answer_with_sources` — Answer formatted as Markdown with inline source citations (e.g., "Text... \n\nSources:\n- (file.pdf:page 1)") for terminal/API consumers
+- `provenance_notice` — Legal disclaimer about file rights verification
+
+**Source metadata:**
+- `sources` — Array of source objects, each containing:
+  - `file_path` — Path to the retrieved document
+  - `page` — Page number (for PDFs) or section identifier
+  - `similarity_score` — Embedding similarity between query and chunk (0.0 to 1.0+)
+
+**Research flags:**
+- `external_research_attempted` — Boolean: Was external research triggered?
+- `external_research_used` — Boolean: Did external research provide the answer?
+- `model_knowledge_used` — Boolean: Did the model answer from general knowledge only?
+- `research_warnings` — Array of warning messages from retrieval/analysis stages
+
+**Performance & identity:**
+- `elapsed_ms` — Query duration in milliseconds
+- `model_used` — LLM/model name used for generation (e.g., "ollama/qwen2.5:3b")
+- `research_candidates` — Metadata array with external research source IDs (Wikipedia/Wikidata/OpenAlex)
+
+A successful response is shaped like this (content varies by retrieved sources):
+
+```json
+{
+  "answer": "Nuclear fusion combines atomic nuclei.",
+  "answer_with_sources": "Nuclear fusion combines atomic nuclei.\n\nSources:\n- (nuclear_fusion.md)",
+  "provenance_notice": "The answer is grounded in retrieved local documents.",
+  "elapsed_ms": 5455,
+  "sources": [
+    {
+      "file_path": "documents/general_knowledge/nuclear_fusion/article.md",
+      "source": "Wikipedia",
+      "page": null,
+      "similarity_score": 0.702
+    }
+  ],
+  "research_candidates": [],
+  "model_used": "ollama/qwen2.5:3b",
+  "external_research_attempted": false,
+  "external_research_used": false,
+  "model_knowledge_used": false,
+  "research_warnings": []
+}
+```
 
 ## API
 
@@ -234,9 +276,32 @@ Ask a question (the `docs_path` must be `documents/` or a subdirectory):
 #### PowerShell
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/query `
-  -H "Content-Type: application/json" `
-  -d '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}'
+$body = @{
+  question = "What is nuclear fusion?"
+  docs_path = "documents/general_knowledge/nuclear_fusion"
+  k = 3
+} | ConvertTo-Json -Compress
+
+$result = Invoke-RestMethod `
+  -Uri "http://127.0.0.1:8000/query" `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body $body
+$result.answer_with_sources
+```
+
+`Invoke-RestMethod` is the recommended PowerShell method because this native
+Windows `curl.exe` (8.23+) can remove JSON double quotes from command-line
+arguments in PowerShell, producing invalid JSON such as `{question:What...}`.
+If you specifically need `curl.exe`, pipe a JSON string through standard input
+instead of using `-d` with inline JSON:
+
+```powershell
+'{"question":"What is nuclear fusion?","docs_path":"documents/general_knowledge/nuclear_fusion","k":3}' |
+  curl.exe --fail-with-body --silent --show-error `
+    -X POST "http://127.0.0.1:8000/query" `
+    -H "Content-Type: application/json" `
+    --data-binary "@-"
 ```
 
 #### Bash
@@ -244,7 +309,7 @@ curl.exe -X POST http://127.0.0.1:8000/query `
 ```bash
 curl -X POST http://127.0.0.1:8000/query \
   -H "Content-Type: application/json" \
-  -d '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}'
+  -d '{"question":"What is nuclear fusion?","docs_path":"documents/general_knowledge/nuclear_fusion","k":3}'
 ```
 
 For a terminal-friendly answer with formatted references, use
@@ -253,9 +318,17 @@ For a terminal-friendly answer with formatted references, use
 #### PowerShell
 
 ```powershell
-$result = Invoke-RestMethod -Uri "http://127.0.0.1:8000/query" `
-  -Method Post -ContentType "application/json" `
-  -Body '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}'
+$body = @{
+  question = "What is nuclear fusion?"
+  docs_path = "documents/general_knowledge/nuclear_fusion"
+  k = 3
+} | ConvertTo-Json -Compress
+
+$result = Invoke-RestMethod `
+  -Uri "http://127.0.0.1:8000/query" `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body $body
 $result.answer_with_sources
 ```
 
@@ -265,12 +338,12 @@ $result.answer_with_sources
 curl -s http://127.0.0.1:8000/query \
   -X POST \
   -H "Content-Type: application/json" \
-  -d '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}' | python3 -m json.tool
-# Or with jq for JSONP-style response:
+  -d '{"question":"What is nuclear fusion?","docs_path":"documents/general_knowledge/nuclear_fusion","k":3}' | python3 -m json.tool
+# Or with jq:
 # curl -s http://127.0.0.1:8000/query \
 #   -X POST \
 #   -H "Content-Type: application/json" \
-#   -d '{"question":"What does this topic/subject do?","docs_path":"documents/topic/subject_name"}' | jq '.answer_with_sources'
+#   -d '{"question":"What is nuclear fusion?","docs_path":"documents/general_knowledge/nuclear_fusion","k":3}' | jq '.answer_with_sources'
 ```
 
 For an explicit per-query public-source search opt-in:
@@ -278,9 +351,18 @@ For an explicit per-query public-source search opt-in:
 #### PowerShell
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/query `
-  -H "Content-Type: application/json" `
-  -d '{"question":"What is stellar evolution?","docs_path":"documents/general_knowledge","allow_external_research":true}'
+$body = @{
+  question = "What is stellar evolution?"
+  docs_path = "documents/general_knowledge/nuclear_fusion"
+  allow_external_research = $true
+} | ConvertTo-Json -Compress
+
+Invoke-RestMethod `
+  -Uri "http://127.0.0.1:8000/query" `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body $body |
+  Select-Object answer, answer_with_sources, external_research_attempted, external_research_used
 ```
 
 #### Bash
@@ -297,9 +379,18 @@ found (independent of public-source search):
 #### PowerShell
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/query `
-  -H "Content-Type: application/json" `
-  -d '{"question":"What is 2 + 2?","docs_path":"documents/general_knowledge","allow_model_knowledge":true}'
+$body = @{
+  question = "What is 2 + 2?"
+  docs_path = "documents/general_knowledge"
+  allow_model_knowledge = $true
+} | ConvertTo-Json -Compress
+
+Invoke-RestMethod `
+  -Uri "http://127.0.0.1:8000/query" `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body $body |
+  Select-Object answer, answer_with_sources, model_knowledge_used
 ```
 
 #### Bash
@@ -353,9 +444,18 @@ set it to `false` to save files:
 #### PowerShell
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/collect `
-  -H "Content-Type: application/json" `
-  -d '{"topics":["stellar evolution"],"num_articles":2,"sources":["wikidata","wikipedia"],"dry_run":true}'
+$body = @{
+  topics = @("stellar evolution")
+  num_articles = 2
+  sources = @("wikidata", "wikipedia")
+  dry_run = $true
+} | ConvertTo-Json -Compress
+
+Invoke-RestMethod `
+  -Uri "http://127.0.0.1:8000/collect" `
+  -Method Post `
+  -ContentType "application/json" `
+  -Body $body
 ```
 
 #### Bash
