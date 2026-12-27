@@ -22,6 +22,6 @@ jobs:
       - run: uv sync --locked --python ${{ matrix.python-version }} --extra dev
       - run: uv run --locked python -m pytest -q
       - run: uv run --locked ruff check .
-      - run: uv run --locked pip-audit --strict
+      - run: uv run --locked python -m pip_audit --strict
       - run: uv export --locked --python 3.11 --format requirements-txt --no-dev --no-hashes --no-emit-project --no-header --no-annotate --output-file requirements.generated.txt
       - run: cmp requirements.txt requirements.generated.txt

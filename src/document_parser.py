@@ -126,24 +126,24 @@ class MarkdownParser(BaseParser):
 
 
 class PDFParser(BaseParser):
-    """Parser for PDF files (.pdf) using pdfplumber."""
+    """Parser for PDF files (.pdf) using pypdf."""
     
     def parse(self, file_path: str, stream: BinaryIO) -> Document:
         try:
-            import pdfplumber
+            from pypdf import PdfReader
         except ImportError as exc:
-            raise ImportError("pdfplumber not installed. Run: pip install pdfplumber") from exc
+            raise ImportError("pypdf not installed. Run: pip install pypdf") from exc
 
-        with pdfplumber.open(stream) as pdf_document:
-            text_pages = [page.extract_text() or "" for page in pdf_document.pages]
-            page_count = len(pdf_document.pages)
+        pdf_document = PdfReader(stream)
+        text_pages = [page.extract_text() or "" for page in pdf_document.pages]
+        page_count = len(pdf_document.pages)
         
         content = "\n\n---\n\n".join(text_pages)
         metadata = {
             'filename': os.path.basename(file_path),
             'original_filename': file_path.split('/')[-1].split('\\')[-1],
             'content_type': 'application/pdf',
-            'parser': 'pdfplumber',
+            'parser': 'pypdf',
             'num_pages': page_count,
             'page_texts': text_pages
         }
@@ -237,7 +237,7 @@ def parse_document(file_path: str) -> Document:
             "Supported formats:\n"
             "  - .txt (plain text)\n"
             "  - .md (markdown)\n"
-            "  - .pdf (PDF documents, requires pdfplumber)\n"
+            "  - .pdf (PDF documents, requires pypdf)\n"
             "  - .docx (Word documents, requires python-docx)"
         ) from e
 

@@ -363,14 +363,14 @@ def fetch_html(url: str, fetcher: Fetcher, source: str = "Scraped HTML") -> Arti
 
 
 def fetch_pdf(url: str, fetcher: Fetcher) -> Article:
-    """Download a public PDF and extract its text by page using pdfplumber."""
+    """Download a public PDF and extract its text by page using pypdf."""
     if not fetcher.allowed_by_robots(url):
         raise RuntimeError(f"Disallowed by robots.txt: {url}")
     from io import BytesIO
-    import pdfplumber
+    from pypdf import PdfReader
 
-    with pdfplumber.open(BytesIO(fetcher.get(url, "application/pdf"))) as pdf:
-        pages = [page.extract_text() or "" for page in pdf.pages]
+    pdf = PdfReader(BytesIO(fetcher.get(url, "application/pdf")))
+    pages = [page.extract_text() or "" for page in pdf.pages]
     content = "\n\n".join(f"## Page {i}\n\n{text}" for i, text in enumerate(pages, 1) if text.strip())
     if not content.strip():
         raise RuntimeError(f"No extractable text found in PDF: {url}")
