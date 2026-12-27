@@ -33,7 +33,7 @@ def _setup_cli_provider():
     args = sys.argv[1:]
     for i, arg in enumerate(args):
         if arg == "--help" or arg == "-h":
-            print("RAG System API flags:")
+            print("Qasqata API flags:")
             print("\t--provider: LLM provider (ollama/openai)")
             print("\t--model: model name (e.g., llama3.1, gpt-6-luna)")
             print("\t--online: enable internet access")
@@ -125,7 +125,7 @@ else:
         sys.path.insert(0, project_root)
     from api.routes import router
 
-app = FastAPI(title="RAG System API", version="1.0.0")
+app = FastAPI(title="Qasqata API", version="1.0.0")
 app.include_router(router)
 
 # Apply CLI provider setup (called during import before config modules)

@@ -1,1 +1,1 @@
-"""RAG System source package."""
+"""Qasqata source package."""

@@ -2394,7 +2394,7 @@ wheels = [
 ]
 
 [[package]]
-name = "rag-system"
+name = "qasqata"
 version = "1.0.0"
 source = { virtual = "." }
 dependencies = [

@@ -1,5 +1,5 @@
 [project]
-name = "rag-system"
+name = "qasqata"
 version = "1.0.0"
 description = "A local-first document RAG API"
 requires-python = ">=3.11"
